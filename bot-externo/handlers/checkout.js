@@ -494,7 +494,10 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
         staffRoleIds = (fallbackRoles || []).map((r) => r.discord_role_id);
       }
 
-      const guildMembers = await interaction.guild.members.fetch().catch(() => null);
+      const canFetchMembers = interaction.client?.hasGuildMembersIntent !== false;
+      const guildMembers = canFetchMembers
+        ? await interaction.guild.members.fetch().catch(() => null)
+        : interaction.guild.members.cache;
       if (guildMembers) {
         const staffMembers = guildMembers.filter(m => 
           !m.user.bot && 

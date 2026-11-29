@@ -8,6 +8,11 @@ const {
 require("dotenv").config();
 
 const { getTenantByGuild, getGlobalBotConfig, supabase } = require("./supabase");
+const {
+  getBaseNonPrivilegedIntents,
+  isDisallowedIntentsError,
+  fetchStartupIntents,
+} = require("./intents");
 
 // Cache de tenants por guild_id (TTL: 60s) com pré-aquecimento global para resposta instantânea (<1ms)
 const tenantCache = new Map();
@@ -53,31 +58,26 @@ async function resolveTenant(guildId) {
   return tenant;
 }
 
-// â”€â”€ Client â”€â”€
-const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMessageReactions,
-    GatewayIntentBits.GuildInvites,
-  ],
+// ── Client & Lifecycle State ──
+let client = null;
+let fallbackInProgress = false;
+let usingBaseFallback = false;
+
+const runtimeClientProxy = new Proxy({}, {
+  get(_target, prop) {
+    if (!client) return undefined;
+    const value = Reflect.get(client, prop, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
 });
 
-client.tenantCache = tenantCache;
-client.resolveTenant = resolveTenant;
-
-// â”€â”€ Carregar handlers â”€â”€
+// ── Carregar handlers ──
 const interactionHandler = require("./events/interaction");
 const memberJoinHandler = require("./events/memberJoin");
 const protectionHandler = require("./events/protection");
 const verificationHandler = require("./handlers/verification");
 const inviteCreateHandler = require("./events/inviteCreate");
 const inviteDeleteHandler = require("./events/inviteDelete");
-
-// â”€â”€ Cache de Convites â”€â”€
-client.guildInvites = new Map();
 
 // â”€â”€ Status polling â”€â”€
 let lastAppliedStatus = null;
@@ -103,7 +103,7 @@ async function syncBotStatus() {
     const status = normalizeStatus(config?.global_bot_status);
     if (config?.global_bot_banner_url) {
       setGlobalCover(config.global_bot_banner_url);
-      if (client.user && typeof client.user.setBanner === "function") {
+      if (client?.user && typeof client.user.setBanner === "function") {
         try { 
           console.log("[BANNER] Tentando baixar banner para o perfil do bot...");
           const { applyCdn } = require("./supabase");
@@ -141,6 +141,7 @@ async function syncBotStatus() {
     }
 
     if (status === lastAppliedStatus) return;
+    if (!client?.user) return;
 
     client.user.setPresence({
       activities: [{ name: status, type: ActivityType.Playing }],
@@ -165,70 +166,112 @@ process.on("uncaughtException", (err) => {
   console.error("[PROCESS] UncaughtException:", err?.stack || err?.message || err);
 });
 
-client.on(Events.Error, (err) => {
-  console.error("[DISCORD-CLIENT] Erro:", err?.message || err);
-});
-
-client.on(Events.ShardError, (err, shardId) => {
-  console.error(`[DISCORD-SHARD ${shardId}] Erro:`, err?.message || err);
-});
-
-client.on(Events.ShardDisconnect, (event, shardId) => {
-  if (!gatewayDownSince) gatewayDownSince = Date.now();
-  console.warn(`[DISCORD-SHARD ${shardId}] Desconectado (code=${event?.code}, wasClean=${event?.wasClean})`);
-  if ([4004, 4010, 4011, 4012, 4013, 4014].includes(event?.code)) {
-    console.error(`[DISCORD-SHARD ${shardId}] Erro fatal de sessão (${event.code}). Encerrando processo para PM2 reiniciar.`);
-    process.exit(1);
+async function trigger4014Fallback(botClient, sourceLabel) {
+  if (client !== botClient) return false;
+  if (usingBaseFallback) {
+    console.error(`[${sourceLabel}] Erro 4014 mesmo após fallback sem intents privilegiadas. Aguardando 30s antes de reiniciar.`);
+    setTimeout(() => process.exit(1), 30_000);
+    return true;
   }
-});
+  if (fallbackInProgress) return true;
 
-client.on(Events.ShardReconnecting, (shardId) => {
-  if (!gatewayDownSince) gatewayDownSince = Date.now();
-  console.warn(`[DISCORD-SHARD ${shardId}] Reconectando ao Gateway...`);
-});
-
-client.on(Events.ShardResume, (shardId) => {
-  gatewayDownSince = null;
-  console.log(`[DISCORD-SHARD ${shardId}] Sessão Gateway retomada com sucesso.`);
-});
-
-client.on(Events.Invalidated, () => {
-  console.error("[DISCORD-GATEWAY] Sessão invalidada pelo Discord. Reiniciando processo via PM2...");
-  process.exit(1);
-});
-
-// ── Ready ──
-client.on(Events.ClientReady, async () => {
-  gatewayDownSince = null;
-  console.log(`✅ Bot online como ${client.user.tag}`);
-  console.log(`📡 Conectado em ${client.guilds.cache.size} servidor(es)`);
-
-  await preloadAllTenants();
-
-  if (runtimeInitialized) {
-    console.log("[GATEWAY] ClientReady após reconexão — mantendo timers/listeners existentes.");
-    await syncBotStatus();
-    return;
+  fallbackInProgress = true;
+  try {
+    console.warn(`[${sourceLabel}] Discord rejeitou intents privilegiadas (4014 Disallowed Intents). Aplicando fallback automático para intents básicas (Tickets, Loja, Comandos Slash e Limpeza continuam funcionando normalmente). Aprove "Server Members Intent" e "Message Content Intent" no Discord Developer Portal para bots em 100+ servidores.`);
+    try {
+      await botClient.destroy();
+    } catch {}
+    gatewayDownSince = null;
+    await startBotWithIntents({
+      intents: getBaseNonPrivilegedIntents(GatewayIntentBits),
+      hasGuildMembers: false,
+      hasMessageContent: false,
+      usingFallback: true,
+    });
+  } finally {
+    fallbackInProgress = false;
   }
-  runtimeInitialized = true;
+  return true;
+}
 
-  // Watchdog: reinicia o processo se o Discord Gateway permanecer offline/zumbificado por >2 min
-  setInterval(() => {
-    const ready = client.isReady() && client.ws?.status === 0;
-    if (ready) {
-      gatewayDownSince = null;
+function attachGatewayLifecycleHandlers(botClient) {
+  botClient.on(Events.Error, (err) => {
+    if (client !== botClient) return;
+    console.error("[DISCORD-CLIENT] Erro:", err?.message || err);
+  });
+
+  botClient.on(Events.ShardError, (err, shardId) => {
+    if (client !== botClient) return;
+    console.error(`[DISCORD-SHARD ${shardId}] Erro:`, err?.message || err);
+  });
+
+  botClient.on(Events.ShardDisconnect, (event, shardId) => {
+    if (client !== botClient) return;
+    if (!gatewayDownSince) gatewayDownSince = Date.now();
+    console.warn(`[DISCORD-SHARD ${shardId}] Desconectado (code=${event?.code}, wasClean=${event?.wasClean})`);
+    if (event?.code === 4014) {
+      void trigger4014Fallback(botClient, `DISCORD-SHARD ${shardId}`);
       return;
     }
-    if (!gatewayDownSince) {
-      gatewayDownSince = Date.now();
-      return;
-    }
-    const downMs = Date.now() - gatewayDownSince;
-    if (downMs > 120_000) {
-      console.error(`[WATCHDOG] Gateway Discord fora do ar há ${Math.round(downMs / 1000)}s (ws.status=${client.ws?.status}). Encerrando para reinício limpo.`);
+    if ([4004, 4010, 4011, 4012, 4013].includes(event?.code)) {
+      console.error(`[DISCORD-SHARD ${shardId}] Erro fatal de sessão (${event.code}). Encerrando processo para PM2 reiniciar.`);
       process.exit(1);
     }
-  }, 30_000);
+  });
+
+  botClient.on(Events.ShardReconnecting, (shardId) => {
+    if (client !== botClient) return;
+    if (!gatewayDownSince) gatewayDownSince = Date.now();
+    console.warn(`[DISCORD-SHARD ${shardId}] Reconectando ao Gateway...`);
+  });
+
+  botClient.on(Events.ShardResume, (shardId) => {
+    if (client !== botClient) return;
+    gatewayDownSince = null;
+    console.log(`[DISCORD-SHARD ${shardId}] Sessão Gateway retomada com sucesso.`);
+  });
+
+  botClient.on(Events.Invalidated, () => {
+    if (client !== botClient) return;
+    console.error("[DISCORD-GATEWAY] Sessão invalidada pelo Discord. Reiniciando processo via PM2...");
+    process.exit(1);
+  });
+
+  // ── Ready ──
+  botClient.on(Events.ClientReady, async () => {
+    if (client !== botClient) return;
+    gatewayDownSince = null;
+    console.log(`✅ Bot online como ${botClient.user.tag}`);
+    console.log(`📡 Conectado em ${botClient.guilds.cache.size} servidor(es)`);
+
+    await preloadAllTenants();
+
+    if (runtimeInitialized) {
+      console.log("[GATEWAY] ClientReady após reconexão — mantendo timers/listeners existentes.");
+      await syncBotStatus();
+      return;
+    }
+    runtimeInitialized = true;
+
+    // Watchdog: reinicia o processo se o Discord Gateway permanecer offline/zumbificado por >2 min
+    setInterval(() => {
+      const currentClient = client;
+      if (!currentClient || fallbackInProgress) return;
+      const ready = currentClient.isReady() && currentClient.ws?.status === 0;
+      if (ready) {
+        gatewayDownSince = null;
+        return;
+      }
+      if (!gatewayDownSince) {
+        gatewayDownSince = Date.now();
+        return;
+      }
+      const downMs = Date.now() - gatewayDownSince;
+      if (downMs > 120_000) {
+        console.error(`[WATCHDOG] Gateway Discord fora do ar há ${Math.round(downMs / 1000)}s (ws.status=${currentClient.ws?.status}). Encerrando para reinício limpo.`);
+        process.exit(1);
+      }
+    }, 30_000);
 
   // Sync status immediately & refresh tenant preload cache every 5 min
   await syncBotStatus();
@@ -250,12 +293,14 @@ client.on(Events.ClientReady, async () => {
 
   // Paced background invite cache across guilds (evita burst de rate-limit nos 335+ servidores)
   setTimeout(async () => {
-    for (const [guildId, guild] of client.guilds.cache) {
+    const guildCache = client?.guilds?.cache;
+    if (!guildCache) return;
+    for (const [guildId, guild] of guildCache) {
       try {
         const invites = await guild.invites.fetch();
         const inviteMap = new Map();
         invites.forEach(inv => inviteMap.set(inv.code, { uses: inv.uses || 0, inviter: inv.inviter?.id }));
-        client.guildInvites.set(guildId, inviteMap);
+        client?.guildInvites?.set(guildId, inviteMap);
       } catch {
         // Sem permissão ManageGuild ou convites desativados — ignora sem spammar
       }
@@ -277,7 +322,7 @@ client.on(Events.ClientReady, async () => {
 
   // Inicia listener de realtime do Supabase para enviar DMs de reabastecimento
   const { initRealtimeListeners } = require("./handlers/realtime");
-  initRealtimeListeners(client);
+  initRealtimeListeners(runtimeClientProxy);
 
   // Auto-draw para Sorteios Expirados a cada 1 minuto
   let giveawaysRunning = false;
@@ -338,7 +383,7 @@ client.on(Events.ClientReady, async () => {
         for (const o of orders) {
           try {
             if (o.checkout_thread_id) {
-              const thread = await client.channels.fetch(o.checkout_thread_id).catch(() => null);
+              const thread = await client?.channels?.fetch(o.checkout_thread_id).catch(() => null);
               if (thread) {
                 if (thread.isThread?.()) {
                   await thread.setLocked(true).catch(() => {});
@@ -450,9 +495,12 @@ client.on(Events.ClientReady, async () => {
   };
   setTimeout(runDueChannelClears, 20_000);
   setInterval(runDueChannelClears, 60 * 1000);
-});
+  });
+}
+
 // â”€â”€ SincronizaÃ§Ã£o automÃ¡tica do Dono do Discord por Guild â”€â”€
 async function syncGuildOwners() {
+  if (!client?.guilds?.cache) return;
   try {
     const { supabase } = require("./supabase");
     const { data: tenants, error } = await supabase
@@ -576,148 +624,193 @@ async function syncGuildProfile(guildId) {
   }
 }
 
-// â”€â”€ Ao entrar em um novo servidor â”€â”€
-client.on(Events.GuildCreate, async (guild) => {
-  console.log(`ðŸ“¥ Bot adicionado em: ${guild.name} (${guild.id})`);
-  await syncBotStatus();
-  await syncGuildOwners();
-  await syncGuildProfile(guild.id);
-  
-  try {
-    const invites = await guild.invites.fetch();
-    const inviteMap = new Map();
-    invites.forEach(inv => inviteMap.set(inv.code, { uses: inv.uses || 0, inviter: inv.inviter?.id }));
-    client.guildInvites.set(guild.id, inviteMap);
-  } catch (e) {}
-});
+function attachGuildEventHandlers(botClient) {
+  // ── Ao entrar em um novo servidor ──
+  botClient.on(Events.GuildCreate, async (guild) => {
+    console.log(`ðŸ“¥ Bot adicionado em: ${guild.name} (${guild.id})`);
+    await syncBotStatus();
+    await syncGuildOwners();
+    await syncGuildProfile(guild.id);
 
-// â”€â”€ Interactions (buttons, modals, select menus) â”€â”€
-client.on(Events.InteractionCreate, async (interaction) => {
-  const startedAt = Date.now();
-  try {
-    await interactionHandler(client, interaction);
-  } catch (err) {
-    console.error("Erro na interação:", err);
-    const reply = { content: "❌ Ocorreu um erro ao processar esta ação.", ephemeral: true };
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(reply).catch(() => {});
-    } else {
-      await interaction.reply(reply).catch(() => {});
+    try {
+      const invites = await guild.invites.fetch();
+      const inviteMap = new Map();
+      invites.forEach(inv => inviteMap.set(inv.code, { uses: inv.uses || 0, inviter: inv.inviter?.id }));
+      botClient.guildInvites.set(guild.id, inviteMap);
+    } catch (e) {}
+  });
+
+  // ── Interactions (buttons, modals, select menus) ──
+  botClient.on(Events.InteractionCreate, async (interaction) => {
+    const startedAt = Date.now();
+    try {
+      await interactionHandler(botClient, interaction);
+    } catch (err) {
+      console.error("Erro na interação:", err);
+      const reply = { content: "❌ Ocorreu um erro ao processar esta ação.", ephemeral: true };
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp(reply).catch(() => {});
+      } else {
+        await interaction.reply(reply).catch(() => {});
+      }
+    } finally {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > 2000 && !interaction.replied && !interaction.deferred) {
+        console.warn(`[SLOW-INTERACTION] guild=${interaction.guildId} id=${interaction.customId || interaction.commandName} elapsed=${elapsed}ms`);
+      }
     }
-  } finally {
-    const elapsed = Date.now() - startedAt;
-    if (elapsed > 2000 && !interaction.replied && !interaction.deferred) {
-      console.warn(`[SLOW-INTERACTION] guild=${interaction.guildId} id=${interaction.customId || interaction.commandName} elapsed=${elapsed}ms`);
+  });
+
+  // ── Member Join (verificação, boas-vindas) ──
+  botClient.on(Events.GuildMemberAdd, async (member) => {
+    try {
+      await memberJoinHandler(botClient, member);
+      // Handle verification-specific logic
+      const tenant = await resolveTenant(member.guild.id);
+      if (tenant) await verificationHandler.onMemberJoin(botClient, member, tenant);
+    } catch (err) {
+      console.error("Erro ao processar novo membro:", err);
     }
-  }
-});
+  });
 
-// â”€â”€ Member Join (verificaÃ§Ã£o, boas-vindas) â”€â”€
-client.on(Events.GuildMemberAdd, async (member) => {
-  try {
-    await memberJoinHandler(client, member);
-    // Handle verification-specific logic
-    const tenant = await resolveTenant(member.guild.id);
-    if (tenant) await verificationHandler.onMemberJoin(client, member, tenant);
-  } catch (err) {
-    console.error("Erro ao processar novo membro:", err);
-  }
-});
-
-// â”€â”€ Member Leave (despedida) â”€â”€
-client.on(Events.GuildMemberRemove, async (member) => {
-  try {
-    if (memberJoinHandler.handleMemberLeave) {
-      await memberJoinHandler.handleMemberLeave(client, member);
+  // ── Member Leave (despedida) ──
+  botClient.on(Events.GuildMemberRemove, async (member) => {
+    try {
+      if (memberJoinHandler.handleMemberLeave) {
+        await memberJoinHandler.handleMemberLeave(botClient, member);
+      }
+    } catch (err) {
+      console.error("Erro ao processar saída de membro:", err);
     }
+  });
+
+  // ── Invite Tracking ──
+  botClient.on(Events.InviteCreate, async (invite) => {
+    try {
+      await inviteCreateHandler(botClient, invite);
+    } catch (err) {}
+  });
+
+  botClient.on(Events.InviteDelete, async (invite) => {
+    try {
+      await inviteDeleteHandler(botClient, invite);
+    } catch (err) {}
+  });
+
+  // ── Proteção ──
+  botClient.on(Events.GuildMemberAdd, async (member) => {
+    try {
+      await protectionHandler.onMemberJoin(botClient, member);
+    } catch (err) {
+      console.error("Erro na proteção (join):", err);
+    }
+  });
+
+  botClient.on(Events.MessageCreate, async (message) => {
+    if (botClient.hasMessageContentIntent === false) return;
+    try {
+      if (!message.author?.bot && message.guild && /^[!.](?:clear|limpar)(?:\s+\d+)?$/i.test((message.content || "").trim())) {
+        const tenant = await resolveTenant(message.guild.id).catch(() => null);
+        const { handleMessageClear } = require("./handlers/moderation");
+        await handleMessageClear(message, tenant);
+        return;
+      }
+      await protectionHandler.onMessage(botClient, message);
+    } catch (err) {
+      console.error("Erro na proteção (message):", err);
+    }
+  });
+
+  // Anti-Mass Ban
+  botClient.on(Events.GuildBanAdd, async (ban) => {
+    try {
+      await protectionHandler.onGuildBanAdd(botClient, ban);
+    } catch (err) {
+      console.error("Erro na proteção (ban):", err);
+    }
+  });
+
+  // Anti-Mass Kick (via member remove + audit log)
+  botClient.on(Events.GuildMemberRemove, async (member) => {
+    try {
+      await protectionHandler.onGuildMemberRemove(botClient, member);
+    } catch (err) {
+      console.error("Erro na proteção (kick):", err);
+    }
+  });
+
+  // ── Anti-Rogue Nuke Event Trackers ──
+  botClient.on(Events.ChannelCreate, async (channel) => {
+    try {
+      await protectionHandler.onChannelCreate(botClient, channel);
+    } catch (err) {
+      console.error("Erro na proteção (channel create):", err);
+    }
+  });
+
+  // Anti-Channel Delete
+  botClient.on(Events.ChannelDelete, async (channel) => {
+    try {
+      await protectionHandler.onChannelDelete(botClient, channel);
+    } catch (err) {
+      console.error("Erro na proteção (channel delete):", err);
+    }
+  });
+
+  // Anti-Role Delete
+  botClient.on(Events.GuildRoleDelete, async (role) => {
+    try {
+      await protectionHandler.onRoleDelete(botClient, role);
+    } catch (err) {
+      console.error("Erro na proteção (role delete):", err);
+    }
+  });
+}
+
+async function startBotWithIntents({ intents, hasGuildMembers, hasMessageContent, usingFallback = false }) {
+  usingBaseFallback = usingFallback;
+
+  const botClient = new Client({ intents });
+  botClient.tenantCache = tenantCache;
+  botClient.resolveTenant = resolveTenant;
+  botClient.guildInvites = new Map();
+  botClient.hasGuildMembersIntent = Boolean(hasGuildMembers);
+  botClient.hasMessageContentIntent = Boolean(hasMessageContent);
+  client = botClient;
+
+  attachGatewayLifecycleHandlers(botClient);
+  attachGuildEventHandlers(botClient);
+
+  try {
+    await botClient.login(process.env.DISCORD_BOT_TOKEN);
   } catch (err) {
-    console.error("Erro ao processar saída de membro:", err);
-  }
-});
-
-// â”€â”€ Invite Tracking â”€â”€
-client.on(Events.InviteCreate, async (invite) => {
-  try {
-    await inviteCreateHandler(client, invite);
-  } catch (err) {}
-});
-
-client.on(Events.InviteDelete, async (invite) => {
-  try {
-    await inviteDeleteHandler(client, invite);
-  } catch (err) {}
-});
-
-// â”€â”€ ProteÃ§Ã£o â”€â”€
-client.on(Events.GuildMemberAdd, async (member) => {
-  try {
-    await protectionHandler.onMemberJoin(client, member);
-  } catch (err) {
-    console.error("Erro na proteção (join):", err);
-  }
-});
-
-client.on(Events.MessageCreate, async (message) => {
-  try {
-    if (!message.author?.bot && message.guild && /^[!.](?:clear|limpar)(?:\s+\d+)?$/i.test((message.content || "").trim())) {
-      const tenant = await resolveTenant(message.guild.id).catch(() => null);
-      const { handleMessageClear } = require("./handlers/moderation");
-      await handleMessageClear(message, tenant);
+    if (client !== botClient) return;
+    if (isDisallowedIntentsError(err)) {
+      await trigger4014Fallback(botClient, "DISCORD-LOGIN");
       return;
     }
-    await protectionHandler.onMessage(client, message);
-  } catch (err) {
-    console.error("Erro na proteção (message):", err);
+    console.error("❌ Falha ao fazer login:", err?.message || err);
+    process.exit(1);
   }
-});
+}
 
-// Anti-Mass Ban
-client.on(Events.GuildBanAdd, async (ban) => {
-  try {
-    await protectionHandler.onGuildBanAdd(client, ban);
-  } catch (err) {
-    console.error("Erro na proteção (ban):", err);
+async function bootstrap() {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  const startup = await fetchStartupIntents(token, { intentBits: GatewayIntentBits });
+  if (startup.disabledReasons.length > 0) {
+    console.warn(`[INTENTS] Ajustando intents de inicialização automaticamente (guilds≈${startup.approximateGuildCount ?? "?"}): ${startup.disabledReasons.join(" | ")}`);
   }
-});
+  console.log(`[INTENTS] Inicializando com intents: base=true, GuildMembers=${startup.hasGuildMembers}, MessageContent=${startup.hasMessageContent}`);
 
-// Anti-Mass Kick (via member remove + audit log)
-client.on(Events.GuildMemberRemove, async (member) => {
-  try {
-    await protectionHandler.onGuildMemberRemove(client, member);
-  } catch (err) {
-    console.error("Erro na proteção (kick):", err);
-  }
-});
+  await startBotWithIntents({
+    intents: startup.intents,
+    hasGuildMembers: startup.hasGuildMembers,
+    hasMessageContent: startup.hasMessageContent,
+    usingFallback: !startup.hasGuildMembers && !startup.hasMessageContent && !startup.flagsUnknown,
+  });
+}
 
-// â”€â”€ Anti-Rogue Nuke Event Trackers â”€â”€
-client.on(Events.ChannelCreate, async (channel) => {
-  try {
-    await protectionHandler.onChannelCreate(client, channel);
-  } catch (err) {
-    console.error("Erro na proteção (channel create):", err);
-  }
-});
-
-// Anti-Channel Delete
-client.on(Events.ChannelDelete, async (channel) => {
-  try {
-    await protectionHandler.onChannelDelete(client, channel);
-  } catch (err) {
-    console.error("Erro na proteção (channel delete):", err);
-  }
-});
-
-// Anti-Role Delete
-client.on(Events.GuildRoleDelete, async (role) => {
-  try {
-    await protectionHandler.onRoleDelete(client, role);
-  } catch (err) {
-    console.error("Erro na proteção (role delete):", err);
-  }
-});
-
-// â”€â”€ Login â”€â”€
-client.login(process.env.DISCORD_BOT_TOKEN).catch((err) => {
-  console.error("❌ Falha ao fazer login:", err.message);
+bootstrap().catch((err) => {
+  console.error("❌ Erro fatal ao inicializar o bot:", err?.message || err);
   process.exit(1);
 });

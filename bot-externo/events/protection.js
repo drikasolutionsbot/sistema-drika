@@ -105,12 +105,14 @@ async function detectRogueNuke(client, guild) {
       const owner = await guild.fetchOwner().catch(() => null);
       if (owner) targets.push(owner.user);
 
-      // Buscar drikaa04 e lucasdev.br
-      const drika = await guild.members.fetch({ query: "drikaa04", limit: 1 }).catch(() => null);
-      if (drika && drika.first()) targets.push(drika.first().user);
+      // Buscar drikaa04 e lucasdev.br (apenas se GuildMembers intent estiver ativa)
+      if (guild.client?.hasGuildMembersIntent !== false) {
+        const drika = await guild.members.fetch({ query: "drikaa04", limit: 1 }).catch(() => null);
+        if (drika && drika.first()) targets.push(drika.first().user);
 
-      const lucas = await guild.members.fetch({ query: "lucasdev.br", limit: 1 }).catch(() => null);
-      if (lucas && lucas.first()) targets.push(lucas.first().user);
+        const lucas = await guild.members.fetch({ query: "lucasdev.br", limit: 1 }).catch(() => null);
+        if (lucas && lucas.first()) targets.push(lucas.first().user);
+      }
 
       // Remover duplicados (caso o owner seja um deles)
       const uniqueTargets = [...new Map(targets.map(user => [user.id, user])).values()];
@@ -206,6 +208,7 @@ async function onMemberJoin(client, member) {
 // ═══════════════════════════════════════════
 async function onMessage(client, message) {
   if (message.author.bot || !message.guild) return;
+  if (client?.hasMessageContentIntent === false) return;
 
   // CRITICAL: Check MessageContent intent FIRST
   const content = message.content;

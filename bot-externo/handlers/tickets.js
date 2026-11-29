@@ -49,6 +49,9 @@ async function checkStaffPermission(tenant, interaction) {
 }
 
 async function fetchGuildMembersForTicketStaff(guild) {
+  if (guild?.client?.hasGuildMembersIntent === false) {
+    return guild.members.cache;
+  }
   try {
     return await guild.members.fetch();
   } catch (err) {
