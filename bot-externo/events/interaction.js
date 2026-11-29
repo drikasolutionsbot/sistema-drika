@@ -3,12 +3,17 @@ const ticketsHandler = require("../handlers/tickets");
 const moderationHandler = require("../handlers/moderation");
 
 module.exports = async function handleInteraction(client, interaction) {
+  const startedAt = Date.now();
   const guildId = interaction.guildId;
   const customId = interaction.customId || interaction.commandName || "";
   console.log(`[Interaction] guildId: ${guildId}, type: ${interaction.type}, customId: ${customId}`);
   if (!guildId && !interaction.isButton() && !interaction.isModalSubmit()) return;
 
   const tenant = guildId ? await client.resolveTenant(guildId) : null;
+  const resolveMs = Date.now() - startedAt;
+  if (resolveMs > 1000) {
+    console.warn(`[SLOW-INTERACTION] resolveTenant(${guildId}) took ${resolveMs}ms for ${customId}`);
+  }
   console.log(`[Interaction] Tenant para guild ${guildId}:`, tenant ? `${tenant.name} (${tenant.id})` : 'NÃO ENCONTRADO');
 
   // For DM interactions (buttons/modals)
