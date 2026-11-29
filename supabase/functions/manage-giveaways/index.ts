@@ -436,7 +436,19 @@ Deno.serve(async (req) => {
         .eq("giveaway_id", giveaway_id)
         .eq("tenant_id", tenant_id);
 
-      if (!entries || entries.length === 0) throw new Error("Nenhum participante para sortear");
+      if (!entries || entries.length === 0) {
+        if (body.auto_draw === true) {
+          const { data: closedEmpty } = await supabase
+            .from("giveaways")
+            .update({ winners: [], status: "ended", updated_at: new Date().toISOString() })
+            .eq("id", giveaway_id)
+            .eq("tenant_id", tenant_id)
+            .select()
+            .single();
+          return json({ ...(closedEmpty || giveaway), status: "ended", winners: [], entries_count: 0, auto_ended_empty: true });
+        }
+        throw new Error("Nenhum participante para sortear");
+      }
 
       const shuffled = [...entries].sort(() => Math.random() - 0.5);
       const winnersCount = Math.min(giveaway.winners_count || 1, shuffled.length);

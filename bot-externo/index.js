@@ -7,17 +7,49 @@ const {
 } = require("discord.js");
 require("dotenv").config();
 
-const { getTenantByGuild, getGlobalBotConfig } = require("./supabase");
+const { getTenantByGuild, getGlobalBotConfig, supabase } = require("./supabase");
 
-// Cache de tenants por guild_id (TTL: 60s)
+// Cache de tenants por guild_id (TTL: 60s) com pré-aquecimento global para resposta instantânea (<1ms)
 const tenantCache = new Map();
 const CACHE_TTL = 60_000;
+const TENANT_PRELOAD_TTL = 5 * 60 * 1000;
+let lastTenantPreloadAt = 0;
+
+async function preloadAllTenants() {
+  try {
+    const { data, error } = await supabase
+      .from("tenants")
+      .select("*")
+      .not("discord_guild_id", "is", null);
+
+    if (error || !Array.isArray(data)) return;
+    const now = Date.now();
+    for (const tenant of data) {
+      const gId = String(tenant.discord_guild_id || "").trim();
+      if (gId) {
+        tenantCache.set(gId, { data: tenant, ts: now, preload: true });
+      }
+    }
+    lastTenantPreloadAt = now;
+  } catch (err) {
+    console.error("[TENANT-PRELOAD] Erro ao carregar tenants:", err.message);
+  }
+}
 
 async function resolveTenant(guildId) {
-  const cached = tenantCache.get(guildId);
-  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
-  const tenant = await getTenantByGuild(guildId);
-  tenantCache.set(guildId, { data: tenant, ts: Date.now() });
+  const cleanId = String(guildId || "").trim();
+  if (!cleanId) return null;
+
+  const cached = tenantCache.get(cleanId);
+  const ttl = cached?.preload ? TENANT_PRELOAD_TTL : CACHE_TTL;
+  if (cached && Date.now() - cached.ts < ttl) return cached.data;
+
+  const tenant = await getTenantByGuild(cleanId);
+  if (tenantCache.size > 1500) {
+    const oldest = tenantCache.keys().next().value;
+    if (oldest !== undefined) tenantCache.delete(oldest);
+  }
+  tenantCache.set(cleanId, { data: tenant, ts: Date.now(), preload: false });
   return tenant;
 }
 
@@ -121,32 +153,117 @@ async function syncBotStatus() {
   }
 }
 
+let runtimeInitialized = false;
+let gatewayDownSince = null;
+
+// ── Error & Gateway Zombie Recovery ──
+process.on("unhandledRejection", (reason) => {
+  console.error("[PROCESS] UnhandledRejection:", reason?.stack || reason?.message || reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[PROCESS] UncaughtException:", err?.stack || err?.message || err);
+});
+
+client.on(Events.Error, (err) => {
+  console.error("[DISCORD-CLIENT] Erro:", err?.message || err);
+});
+
+client.on(Events.ShardError, (err, shardId) => {
+  console.error(`[DISCORD-SHARD ${shardId}] Erro:`, err?.message || err);
+});
+
+client.on(Events.ShardDisconnect, (event, shardId) => {
+  if (!gatewayDownSince) gatewayDownSince = Date.now();
+  console.warn(`[DISCORD-SHARD ${shardId}] Desconectado (code=${event?.code}, wasClean=${event?.wasClean})`);
+  if ([4004, 4010, 4011, 4012, 4013, 4014].includes(event?.code)) {
+    console.error(`[DISCORD-SHARD ${shardId}] Erro fatal de sessão (${event.code}). Encerrando processo para PM2 reiniciar.`);
+    process.exit(1);
+  }
+});
+
+client.on(Events.ShardReconnecting, (shardId) => {
+  if (!gatewayDownSince) gatewayDownSince = Date.now();
+  console.warn(`[DISCORD-SHARD ${shardId}] Reconectando ao Gateway...`);
+});
+
+client.on(Events.ShardResume, (shardId) => {
+  gatewayDownSince = null;
+  console.log(`[DISCORD-SHARD ${shardId}] Sessão Gateway retomada com sucesso.`);
+});
+
+client.on(Events.Invalidated, () => {
+  console.error("[DISCORD-GATEWAY] Sessão invalidada pelo Discord. Reiniciando processo via PM2...");
+  process.exit(1);
+});
+
 // ── Ready ──
 client.on(Events.ClientReady, async () => {
+  gatewayDownSince = null;
   console.log(`✅ Bot online como ${client.user.tag}`);
   console.log(`📡 Conectado em ${client.guilds.cache.size} servidor(es)`);
 
-  // Sync status immediately
-  await syncBotStatus();
+  await preloadAllTenants();
 
-  // Sync Discord guild owners immediately and every 10 min
-  await syncGuildOwners();
-  setInterval(syncGuildOwners, 10 * 60 * 1000);
-
-  // Cache invites for all guilds
-  for (const [guildId, guild] of client.guilds.cache) {
-    try {
-      const invites = await guild.invites.fetch();
-      const inviteMap = new Map();
-      invites.forEach(inv => inviteMap.set(inv.code, { uses: inv.uses || 0, inviter: inv.inviter?.id }));
-      client.guildInvites.set(guildId, inviteMap);
-    } catch (e) {
-      console.error(`[Invite Tracker] Falha ao carregar convites do servidor ${guildId}`);
-    }
+  if (runtimeInitialized) {
+    console.log("[GATEWAY] ClientReady após reconexão — mantendo timers/listeners existentes.");
+    await syncBotStatus();
+    return;
   }
+  runtimeInitialized = true;
+
+  // Watchdog: reinicia o processo se o Discord Gateway permanecer offline/zumbificado por >2 min
+  setInterval(() => {
+    const ready = client.isReady() && client.ws?.status === 0;
+    if (ready) {
+      gatewayDownSince = null;
+      return;
+    }
+    if (!gatewayDownSince) {
+      gatewayDownSince = Date.now();
+      return;
+    }
+    const downMs = Date.now() - gatewayDownSince;
+    if (downMs > 120_000) {
+      console.error(`[WATCHDOG] Gateway Discord fora do ar há ${Math.round(downMs / 1000)}s (ws.status=${client.ws?.status}). Encerrando para reinício limpo.`);
+      process.exit(1);
+    }
+  }, 30_000);
+
+  // Sync status immediately & refresh tenant preload cache every 5 min
+  await syncBotStatus();
+  setInterval(preloadAllTenants, 5 * 60 * 1000);
+
+  // Sync Discord guild owners in background every 10 min (não bloqueia o ready)
+  let ownersSyncing = false;
+  const runSyncOwners = async () => {
+    if (ownersSyncing) return;
+    ownersSyncing = true;
+    try {
+      await syncGuildOwners();
+    } finally {
+      ownersSyncing = false;
+    }
+  };
+  setTimeout(runSyncOwners, 10_000);
+  setInterval(runSyncOwners, 10 * 60 * 1000);
+
+  // Paced background invite cache across guilds (evita burst de rate-limit nos 335+ servidores)
+  setTimeout(async () => {
+    for (const [guildId, guild] of client.guilds.cache) {
+      try {
+        const invites = await guild.invites.fetch();
+        const inviteMap = new Map();
+        invites.forEach(inv => inviteMap.set(inv.code, { uses: inv.uses || 0, inviter: inv.inviter?.id }));
+        client.guildInvites.set(guildId, inviteMap);
+      } catch {
+        // Sem permissão ManageGuild ou convites desativados — ignora sem spammar
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, 5_000);
 
   // Use Realtime instead of polling
-  const { supabase } = require("./supabase");
   supabase
     .channel('global_config_changes')
     .on(
@@ -163,7 +280,10 @@ client.on(Events.ClientReady, async () => {
   initRealtimeListeners(client);
 
   // Auto-draw para Sorteios Expirados a cada 1 minuto
+  let giveawaysRunning = false;
   setInterval(async () => {
+    if (giveawaysRunning) return;
+    giveawaysRunning = true;
     try {
       const { data: expiredGiveaways } = await supabase
         .from("giveaways")
@@ -177,14 +297,15 @@ client.on(Events.ClientReady, async () => {
           try {
             const res = await fetch(`${process.env.SUPABASE_URL}/functions/v1/manage-giveaways`, {
               method: "POST",
+              signal: AbortSignal.timeout(10_000),
               headers: {
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
               },
-              body: JSON.stringify({ action: "draw", giveaway_id: g.id, tenant_id: g.tenant_id })
+              body: JSON.stringify({ action: "draw", giveaway_id: g.id, tenant_id: g.tenant_id, auto_draw: true })
             });
             if (res.ok) {
-              console.log(`[SORTEIO] Ganhadores sorteados com sucesso para o sorteio ${g.id} (tenant: ${g.tenant_id})`);
+              console.log(`[SORTEIO] Sorteio ${g.id} finalizado (tenant: ${g.tenant_id})`);
             } else {
               const text = await res.text();
               console.error(`[SORTEIO] Falha ao sortear ${g.id}: ${res.status} ${text}`);
@@ -196,12 +317,17 @@ client.on(Events.ClientReady, async () => {
       }
     } catch (e) {
       console.error("[SORTEIO] Erro ao buscar sorteios expirados:", e.message);
+    } finally {
+      giveawaysRunning = false;
     }
   }, 60 * 1000);
-  // â”€â”€ Auto-archive checkout threads (10s delay tracker) â”€â”€
+
+  // ── Auto-archive checkout threads (10s delay tracker) ──
+  let archiveRunning = false;
   setInterval(async () => {
+    if (archiveRunning) return;
+    archiveRunning = true;
     try {
-      const { supabase } = require("./supabase");
       const { data: orders } = await supabase
         .from("orders")
         .select("id, checkout_thread_id")
@@ -229,15 +355,18 @@ client.on(Events.ClientReady, async () => {
       }
     } catch (e) {
       console.error("[AUTO-ARCHIVE] Erro:", e.message);
+    } finally {
+      archiveRunning = false;
     }
   }, 5000);
 
-  // â”€â”€ VerificaÃ§Ã£o e envio automÃ¡tico de lembretes D-1 e D-0 (a cada 30 min) â”€â”€
+  // ── Verificação e envio automático de lembretes D-1 e D-0 (a cada 30 min) ──
   const checkSubscriptionReminders = async () => {
     try {
       if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) return;
       const res = await fetch(`${process.env.SUPABASE_URL}/functions/v1/send-subscription-reminder`, {
         method: "POST",
+        signal: AbortSignal.timeout(10_000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`
@@ -268,6 +397,7 @@ client.on(Events.ClientReady, async () => {
 
       const res = await fetch(`${supabaseUrl}/functions/v1/manage-wallet`, {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${srk}`,
@@ -288,7 +418,10 @@ client.on(Events.ClientReady, async () => {
   setInterval(retryPendingWithdrawals, 5 * 60 * 1000);
 
   // ── Limpeza automática de chat agendada (a cada 1 min) ──
+  let cleanRunning = false;
   const runDueChannelClears = async () => {
+    if (cleanRunning) return;
+    cleanRunning = true;
     try {
       const supabaseUrl = process.env.SUPABASE_URL?.replace(/^"|"$/g, "").trim() || "https://iwotvdfxppjwasywrbmw.supabase.co";
       const srk = process.env.SUPABASE_SERVICE_ROLE_KEY?.replace(/^"|"$/g, "").trim();
@@ -296,6 +429,7 @@ client.on(Events.ClientReady, async () => {
 
       const res = await fetch(`${supabaseUrl}/functions/v1/manage-channel-clean`, {
         method: "POST",
+        signal: AbortSignal.timeout(15_000),
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${srk}`,
@@ -310,6 +444,8 @@ client.on(Events.ClientReady, async () => {
       }
     } catch (e) {
       console.error("[AUTO-CLEAN] Erro na limpeza automática:", e.message);
+    } finally {
+      cleanRunning = false;
     }
   };
   setTimeout(runDueChannelClears, 20_000);
@@ -457,6 +593,7 @@ client.on(Events.GuildCreate, async (guild) => {
 
 // â”€â”€ Interactions (buttons, modals, select menus) â”€â”€
 client.on(Events.InteractionCreate, async (interaction) => {
+  const startedAt = Date.now();
   try {
     await interactionHandler(client, interaction);
   } catch (err) {
@@ -466,6 +603,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await interaction.followUp(reply).catch(() => {});
     } else {
       await interaction.reply(reply).catch(() => {});
+    }
+  } finally {
+    const elapsed = Date.now() - startedAt;
+    if (elapsed > 2000 && !interaction.replied && !interaction.deferred) {
+      console.warn(`[SLOW-INTERACTION] guild=${interaction.guildId} id=${interaction.customId || interaction.commandName} elapsed=${elapsed}ms`);
     }
   }
 });

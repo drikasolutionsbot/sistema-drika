@@ -28,16 +28,28 @@ function applyCdn(url) {
 // ── In-Memory Cache ──
 const cache = new Map();
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutos (reduz requisições ao Supabase)
+const MAX_CACHE_ENTRIES = 2000;
 
 async function withCache(key, fetcher) {
+  const now = Date.now();
   if (cache.has(key)) {
     const cached = cache.get(key);
-    if (Date.now() - cached.timestamp < CACHE_TTL) {
+    if (now - cached.timestamp < CACHE_TTL) {
       return cached.data;
     }
+    cache.delete(key);
   }
   const data = await fetcher();
-  cache.set(key, { data, timestamp: Date.now() });
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of cache) {
+      if (now - v.timestamp >= CACHE_TTL) cache.delete(k);
+    }
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, { data, timestamp: now });
   return data;
 }
 
