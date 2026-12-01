@@ -717,8 +717,9 @@ async function generateStyledQrAttachment(brcode, style, logoUrl) {
       config = { body: "square", eye: "frame0", eyeBall: "ball0" };
     }
     
-    if (logoUrl) {
-      config.logo = logoUrl;
+    if (logoUrl && /^https?:\/\//i.test(String(logoUrl).trim())) {
+      config.logo = String(logoUrl).trim();
+      config.logoMode = "clean";
     }
 
     const payload = {
@@ -731,7 +732,7 @@ async function generateStyledQrAttachment(brcode, style, logoUrl) {
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const timeoutId = setTimeout(() => controller.abort(), 6500);
       const response = await fetch("https://api.qrcode-monkey.com/qr/custom", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -740,10 +741,13 @@ async function generateStyledQrAttachment(brcode, style, logoUrl) {
       });
       clearTimeout(timeoutId);
 
-      if (response.ok) {
+      const contentType = response.headers.get("content-type") || "";
+      if (response.ok && contentType.startsWith("image/")) {
         const arrayBuffer = await response.arrayBuffer();
         const buffer = Buffer.from(arrayBuffer);
-        return new AttachmentBuilder(buffer, { name: "qrcode.png" });
+        if (buffer.length > 0) {
+          return new AttachmentBuilder(buffer, { name: "qrcode.png" });
+        }
       }
     } catch (err) {
       console.warn("Custom styled QR code generation failed/timed out, falling back to local QRCode:", err.message);

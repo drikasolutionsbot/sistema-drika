@@ -140,7 +140,8 @@ const StoreCheckoutSettings = () => {
         }
 
         if (config.qr_code_logo_url) {
-          configObj.logo = config.qr_code_logo_url;
+          configObj.logo = config.qr_code_logo_url.trim();
+          configObj.logoMode = "clean";
         }
 
         const res = await fetch("https://api.qrcode-monkey.com/qr/custom", {
@@ -155,10 +156,15 @@ const StoreCheckoutSettings = () => {
           })
         });
         
-        if (res.ok) {
+        if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
           const blob = await res.blob();
           const objUrl = URL.createObjectURL(blob);
-          if (active) setQrPreviewUrl(objUrl);
+          if (active) {
+            setQrPreviewUrl((prev) => {
+              if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+              return objUrl;
+            });
+          }
         }
       } catch (err) {
         console.error(err);
@@ -260,7 +266,7 @@ const StoreCheckoutSettings = () => {
                 folder="qr-logo"
                 maxSizeKB={500}
               />
-              <p className="text-[11px] text-muted-foreground mt-2">Esta logo aparecerá no centro do QR Code gerado nos pagamentos via PIX.</p>
+              <p className="text-[11px] text-muted-foreground mt-2">Esta logo aparecerá no centro do QR Code gerado nos pagamentos via PIX. Limite máximo: <strong>500 KB</strong> (PNG ou JPG recomendado).</p>
             </div>
             
             <Separator />
