@@ -187,31 +187,26 @@ function buildCartReviewPayload({
  * Builds the PIX payment message payload with rounded container, summary, optional QR gallery, and action rows below.
  */
 function buildPixPaymentPayload({
-  title = "💠 Pagamento PIX",
-  statusText = "Aguardando confirmação de pagamento.",
-  productName,
-  quantity = 1,
-  subtotalFormatted,
-  totalFormatted,
-  timeoutMin = 30,
+  title = "Pagamento via PIX criado",
+  brcode = "",
   qrImageUrl = null,
   footer = null,
   components = [],
 } = {}) {
-  const safeQty = Math.max(1, Number(quantity) || 1);
   const detailLines = [
-    `**Subtotal:** \`${subtotalFormatted || totalFormatted}\` · **Total a Pagar:** \`${totalFormatted}\``,
+    "✅ **Ambiente Seguro**",
+    "Seu pagamento será processado em um ambiente 100% seguro e protegido.",
     "",
-    "### Pedido",
-    `• ${safeQty}x **${productName}**`,
-    "",
-    "💠 **PIX Copia e Cola:** use o botão **Copiar código pix** abaixo.",
-    `⚠️ *O código expira em ${timeoutMin} minutos.*`,
+    "✅ **Pagamento Instantâneo**",
+    "Assim que o pagamento for confirmado, o seu pedido será processado imediatamente.",
   ];
+
+  if (brcode && String(brcode).trim()) {
+    detailLines.push("", "**Código copia e cola**", `\`\`\`\n${String(brcode).trim()}\n\`\`\``);
+  }
 
   const container = buildRoundedContainer({
     title,
-    subtitle: statusText,
     detailLines,
     imageUrl: qrImageUrl,
     imageDescription: qrImageUrl ? "QR Code PIX" : null,

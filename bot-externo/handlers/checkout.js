@@ -959,12 +959,17 @@ async function goToPayment(interaction, tenant, orderId) {
       username: order.discord_username || "",
     });
 
-    // Buttons: copy + confirm (only for static PIX)
+    // Buttons: copy + confirm (only for static PIX) + cancel
     const copyBtn = new ButtonBuilder()
       .setCustomId(`copy_pix:${order.id}`)
-      .setLabel("Copiar código pix")
-      .setEmoji("💠")
+      .setLabel("Código copia e cola")
+      .setEmoji("📋")
       .setStyle(ButtonStyle.Secondary);
+
+    const cancelBtn = new ButtonBuilder()
+      .setCustomId(`checkout_cancel:${order.id}`)
+      .setLabel("Cancelar")
+      .setStyle(ButtonStyle.Danger);
 
     let pixRow;
     if (!provider) {
@@ -974,19 +979,14 @@ async function goToPayment(interaction, tenant, orderId) {
         .setLabel("Confirmar pagamento")
         .setEmoji("✅")
         .setStyle(ButtonStyle.Success);
-      pixRow = new ActionRowBuilder().addComponents(copyBtn, confirmBtn);
+      pixRow = new ActionRowBuilder().addComponents(copyBtn, confirmBtn, cancelBtn);
     } else {
-      pixRow = new ActionRowBuilder().addComponents(copyBtn);
+      pixRow = new ActionRowBuilder().addComponents(copyBtn, cancelBtn);
     }
 
     const pixPayload = buildPixPaymentPayload({
-      title: "💠 Pagamento PIX",
-      statusText: "Aguardando confirmação de pagamento.",
-      productName: order.product_name,
-      quantity: order.quantity || 1,
-      subtotalFormatted: formatBRL(order.total_cents),
-      totalFormatted: formatBRL(order.total_cents),
-      timeoutMin,
+      title: "Pagamento via PIX criado",
+      brcode,
       qrImageUrl: qrImageUrl || null,
       footer: pixFooterText,
       components: [pixRow],

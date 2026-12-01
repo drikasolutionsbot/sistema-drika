@@ -215,11 +215,12 @@ export function buildCartReviewPayload(input: {
 
 export function buildPixPaymentPayload(input: {
   title?: string | null;
-  statusText?: string | null;
-  productName: string;
+  brcode?: string | null;
+  productName?: string;
   quantity?: number;
   subtotalFormatted?: string | null;
-  totalFormatted: string;
+  totalFormatted?: string;
+  statusText?: string | null;
   summaryText?: string | null;
   copyHint?: string | null;
   expiryText?: string | null;
@@ -228,30 +229,20 @@ export function buildPixPaymentPayload(input: {
   footer?: string | null;
   components?: Record<string, unknown>[];
 }): Record<string, unknown> {
-  const safeQty = Math.max(1, Number(input.quantity) || 1);
-  const detailLines: string[] = [];
+  const detailLines: string[] = [
+    "✅ **Ambiente Seguro**",
+    "Seu pagamento será processado em um ambiente 100% seguro e protegido.",
+    "",
+    "✅ **Pagamento Instantâneo**",
+    "Assim que o pagamento for confirmado, o seu pedido será processado imediatamente.",
+  ];
 
-  if (input.subtotalFormatted) {
-    detailLines.push(`**Subtotal:** \`${input.subtotalFormatted}\` · **Total a Pagar:** \`${input.totalFormatted}\``);
-  } else {
-    detailLines.push(`**Total a Pagar:** \`${input.totalFormatted}\``);
-  }
-
-  detailLines.push("", "### Pedido", `• ${safeQty}x **${input.productName}**`);
-
-  if (input.summaryText) {
-    detailLines.push("", input.summaryText);
-  }
-  if (input.copyHint) {
-    detailLines.push("", input.copyHint);
-  }
-  if (input.expiryText) {
-    detailLines.push(input.expiryText);
+  if (input.brcode && String(input.brcode).trim()) {
+    detailLines.push("", "**Código copia e cola**", `\`\`\`\n${String(input.brcode).trim()}\n\`\`\``);
   }
 
   const container = buildRoundedContainer({
-    title: input.title || "💠 Pagamento PIX",
-    subtitle: input.statusText || "Aguardando confirmação de pagamento.",
+    title: input.title || "Pagamento via PIX criado",
     detailLines,
     imageUrl: input.qrImageUrl,
     imageDescription: input.qrImageUrl ? "QR Code PIX" : null,
