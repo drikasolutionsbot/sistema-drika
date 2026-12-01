@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { Sidebar } from "./Sidebar";
@@ -189,7 +189,15 @@ export const DashboardLayout = () => {
               ) : showFreeLock ? (
                 <FreePlanLock feature={lockLabel} />
               ) : (
-                <Outlet />
+                <Suspense
+                  fallback={
+                    <div className="flex items-center justify-center h-64">
+                      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    </div>
+                  }
+                >
+                  <Outlet />
+                </Suspense>
               )}
             </ErrorBoundary>
           </main>

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo, useDeferredValue } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -12,16 +12,33 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/hooks/use-toast";
 import { format } from "date-fns";
-import { Plus, Key, Copy, Eye, EyeOff, Loader2, Users, Crown, Search, Settings, Mail, Phone, Calendar, CalendarClock, ShieldCheck, ShieldOff, Download, FileSpreadsheet, FileText, AtSign, Trash2, Clock, AlertTriangle, ExternalLink, MessageSquare, Server, Globe, BellRing, Bell, CheckCircle2, Send } from "lucide-react";
+import { Plus, Key, Copy, Eye, EyeOff, Loader2, Users, Crown, Search, Settings, Mail, Phone, Calendar, CalendarClock, ShieldCheck, ShieldOff, Download, FileSpreadsheet, FileText, AtSign, Trash2, Clock, AlertTriangle, ExternalLink, MessageSquare, Server, Globe, BellRing, Bell, CheckCircle2, Send, ChevronLeft, ChevronRight } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import TrashIcon from "@/components/ui/trash-icon";
 import { logAudit } from "@/lib/auditLog";
-import * as XLSX from "xlsx";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 
 import { classifyTenantPlan, PLANS, PLAN_VISUALS, isPaidPlan, formatPlanLabel, formatPlanLabelWithIcon, getCycleDays } from "@/lib/plans";
 import { fetchAllRows } from "@/lib/supabasePagination";
+import { fetchBotGuildsCached, type BotGuildInfo } from "@/lib/adminCache";
+
+const CLIENTS_PAGE_SIZE = 30;
+const TENANT_LIST_COLUMNS = [
+  "id",
+  "name",
+  "plan",
+  "plan_cycle",
+  "plan_started_at",
+  "plan_expires_at",
+  "discord_guild_id",
+  "owner_discord_id",
+  "owner_discord_username",
+  "email",
+  "whatsapp",
+  "registration_ip",
+  "reminder_d1_sent_at",
+  "reminder_d0_sent_at",
+  "created_at",
+].join(", ");
 
 const DiscordIcon = ({ className = "h-3.5 w-3.5" }: { className?: string }) => (
   <svg className={className} viewBox="0 0 24 24" fill="currentColor">
@@ -36,16 +53,20 @@ const getPlanBadgeClass = (plan: string) => {
 
 const AdminClientsPage = () => {
   const [tenants, setTenants] = useState<any[]>([]);
-  const [botGuilds, setBotGuilds] = useState<Record<string, { id: string; name: string; icon: string | null; member_count: number; presence_count: number }>>({});
+  const [botGuilds, setBotGuilds] = useState<Record<string, BotGuildInfo>>({});
   const [tokens, setTokens] = useState<Record<string, any[]>>({});
   const [loading, setLoading] = useState(true);
   const [expandedTenant, setExpandedTenant] = useState<string | null>(null);
   const [showTokens, setShowTokens] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [planFilter, setPlanFilter] = useState("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [confirmExpireTenant, setConfirmExpireTenant] = useState<{ id: string; name: string } | null>(null);
+  const [confirmDeleteTenant, setConfirmDeleteTenant] = useState<{ id: string; name: string } | null>(null);
 
   // New tenant form
   const [newTenantName, setNewTenantName] = useState("");
@@ -177,11 +198,14 @@ const AdminClientsPage = () => {
   };
 
   const fetchTenants = useCallback(async () => {
+    // Dispara lookup das guilds em paralelo com cache de 60s para não bloquear a tabela
+    const guildsPromise = fetchBotGuildsCached({ withCounts: true });
+
     try {
       const data = await fetchAllRows<any>((from, to) =>
         supabase
           .from("tenants")
-          .select("*")
+          .select(TENANT_LIST_COLUMNS)
           .order("created_at", { ascending: false })
           .range(from, to)
       );
@@ -190,16 +214,9 @@ const AdminClientsPage = () => {
       setLoading(false);
     }
 
-    // Fetch all guilds where the bot is connected to display server name + icon + member count
-    try {
-      const { data: guildData } = await supabase.functions.invoke("discord-guild-info", {
-        body: { action: "list_bot_guilds" },
-      });
-      if (guildData?.guilds) {
-        setBotGuilds(guildData.guilds);
-      }
-    } catch {
-      // ignore if guild lookup fails
+    const guilds = await guildsPromise;
+    if (Object.keys(guilds).length > 0) {
+      setBotGuilds(guilds);
     }
   }, []);
 
@@ -216,39 +233,60 @@ const AdminClientsPage = () => {
     fetchTenants();
   }, [fetchTenants]);
 
-  const filteredTenants = tenants.filter((t) => {
-    const q = searchQuery.trim().toLowerCase();
-    const guildInfo = t.discord_guild_id ? botGuilds[t.discord_guild_id] : null;
-    const matchesSearch =
-      !q ||
-      t.name?.toLowerCase().includes(q) ||
-      t.discord_guild_id?.includes(q) ||
-      guildInfo?.name?.toLowerCase().includes(q) ||
-      t.owner_discord_username?.toLowerCase().includes(q) ||
-      t.owner_discord_id?.includes(q) ||
-      t.email?.toLowerCase().includes(q) ||
-      t.whatsapp?.includes(q) ||
-      t.registration_ip?.toLowerCase().includes(q) ||
-      t.id?.includes(q);
-    const matchesPlan =
-      planFilter === "all" || classifyTenantPlan(t).effectivePlan === planFilter;
-    return matchesSearch && matchesPlan;
-  });
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearchQuery, planFilter]);
 
-  const planStats = [
-    ...PLANS.map((p) => ({
-      value: p.value,
-      label: p.label,
-      color: p.color,
-      count: tenants.filter((t) => classifyTenantPlan(t).effectivePlan === p.value).length,
-    })),
-    {
-      value: PLAN_VISUALS.expired.key,
-      label: PLAN_VISUALS.expired.label,
-      color: PLAN_VISUALS.expired.badgeClass,
-      count: tenants.filter((t) => classifyTenantPlan(t).effectivePlan === "expired").length,
-    },
-  ];
+  const filteredTenants = useMemo(() => {
+    const q = deferredSearchQuery.trim().toLowerCase();
+    return tenants.filter((t) => {
+      const guildInfo = t.discord_guild_id ? botGuilds[t.discord_guild_id] : null;
+      const matchesSearch =
+        !q ||
+        t.name?.toLowerCase().includes(q) ||
+        t.discord_guild_id?.includes(q) ||
+        guildInfo?.name?.toLowerCase().includes(q) ||
+        t.owner_discord_username?.toLowerCase().includes(q) ||
+        t.owner_discord_id?.includes(q) ||
+        t.email?.toLowerCase().includes(q) ||
+        t.whatsapp?.includes(q) ||
+        t.registration_ip?.toLowerCase().includes(q) ||
+        t.id?.includes(q);
+      const matchesPlan =
+        planFilter === "all" || classifyTenantPlan(t).effectivePlan === planFilter;
+      return matchesSearch && matchesPlan;
+    });
+  }, [tenants, botGuilds, deferredSearchQuery, planFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTenants.length / CLIENTS_PAGE_SIZE));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedTenants = useMemo(() => {
+    const start = (safeCurrentPage - 1) * CLIENTS_PAGE_SIZE;
+    return filteredTenants.slice(start, start + CLIENTS_PAGE_SIZE);
+  }, [filteredTenants, safeCurrentPage]);
+
+  const planStats = useMemo(() => {
+    const nowMs = Date.now();
+    const counts: Record<string, number> = { free: 0, pro: 0, master: 0, expired: 0 };
+    for (const t of tenants) {
+      const eff = classifyTenantPlan(t, nowMs).effectivePlan;
+      counts[eff] = (counts[eff] || 0) + 1;
+    }
+    return [
+      ...PLANS.map((p) => ({
+        value: p.value,
+        label: p.label,
+        color: p.color,
+        count: counts[p.value] || 0,
+      })),
+      {
+        value: PLAN_VISUALS.expired.key,
+        label: PLAN_VISUALS.expired.label,
+        color: PLAN_VISUALS.expired.badgeClass,
+        count: counts.expired || 0,
+      },
+    ];
+  }, [tenants]);
 
   const handleCreateTenant = async () => {
     if (!newTenantName.trim()) return;
@@ -549,7 +587,8 @@ const AdminClientsPage = () => {
     };
   });
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import("xlsx");
     const ws = XLSX.utils.json_to_sheet(getExportData());
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Clientes");
@@ -557,7 +596,11 @@ const AdminClientsPage = () => {
     toast({ title: "Excel exportado!" });
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import("jspdf"),
+      import("jspdf-autotable"),
+    ]);
     const doc = new jsPDF({ orientation: "landscape" });
     doc.setFontSize(16);
     doc.text("Clientes - Drika Solutions", 14, 20);
@@ -576,17 +619,18 @@ const AdminClientsPage = () => {
     toast({ title: "PDF exportado!" });
   };
 
-  const nowForReminders = new Date();
-  const d1Candidates = tenants.filter((t) => {
-    if (!t.plan_expires_at || t.plan === "expired" || t.plan === "free") return false;
-    const diffHours = (new Date(t.plan_expires_at).getTime() - nowForReminders.getTime()) / (1000 * 60 * 60);
-    return diffHours > 12 && diffHours <= 36;
-  });
-  const d0Candidates = tenants.filter((t) => {
-    if (!t.plan_expires_at || t.plan === "expired" || t.plan === "free") return false;
-    const diffHours = (new Date(t.plan_expires_at).getTime() - nowForReminders.getTime()) / (1000 * 60 * 60);
-    return diffHours <= 12 && diffHours >= -12;
-  });
+  const { d1Candidates, d0Candidates } = useMemo(() => {
+    const nowMs = Date.now();
+    const d1: any[] = [];
+    const d0: any[] = [];
+    for (const t of tenants) {
+      if (!t.plan_expires_at || t.plan === "expired" || t.plan === "free") continue;
+      const diffHours = (new Date(t.plan_expires_at).getTime() - nowMs) / (1000 * 60 * 60);
+      if (diffHours > 12 && diffHours <= 36) d1.push(t);
+      else if (diffHours <= 12 && diffHours >= -12) d0.push(t);
+    }
+    return { d1Candidates: d1, d0Candidates: d0 };
+  }, [tenants]);
 
   return (
     <div className="space-y-6">
@@ -814,7 +858,7 @@ const AdminClientsPage = () => {
                   </label>
                 </div>
               )}
-              {filteredTenants.map((tenant) => {
+              {paginatedTenants.map((tenant) => {
                 const isExpanded = expandedTenant === tenant.id;
                 const tenantTokens = tokens[tenant.id] || [];
                 const currentPlan = tenant.plan || "free";
@@ -872,11 +916,9 @@ const AdminClientsPage = () => {
                             )}
                             {!isExpired && daysLeft !== null && (
                               <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold border ${
-                                daysLeft <= 0
-                                  ? "bg-amber-500/10 border-amber-500/30 text-amber-500 animate-pulse"
-                                  : daysLeft <= 5
-                                    ? "bg-amber-500/10 border-amber-500/30 text-amber-500"
-                                    : "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
+                                daysLeft <= 5
+                                  ? "bg-amber-500/10 border-amber-500/30 text-amber-500"
+                                  : "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
                               }`}>
                                 {daysLeft <= 0 ? (
                                   <>⚠️ Expira hoje ({Math.max(1, hoursLeft || 1)}h)</>
@@ -1075,7 +1117,7 @@ const AdminClientsPage = () => {
                             {/* Badge Dinâmico de Dias Restantes no Header da Linha */}
                             {hasPlanExpiration ? (
                               isExpired ? (
-                                <span className="inline-flex items-center gap-1 rounded-md bg-destructive/15 border border-destructive/30 px-2 py-[2px] text-[11px] font-bold text-destructive animate-pulse" title={`Expirou em ${format(new Date(tenant.plan_expires_at), "dd/MM/yyyy")}`}>
+                                <span className="inline-flex items-center gap-1 rounded-md bg-destructive/15 border border-destructive/30 px-2 py-[2px] text-[11px] font-bold text-destructive" title={`Expirou em ${format(new Date(tenant.plan_expires_at), "dd/MM/yyyy")}`}>
                                   <ShieldOff className="h-3 w-3" /> Expirado
                                 </span>
                               ) : daysLeft !== null && daysLeft <= 0 ? (
@@ -1152,82 +1194,45 @@ const AdminClientsPage = () => {
                               </DropdownMenuContent>
                             </DropdownMenu>
                             {tenant.plan !== "free" && (
-                              <AlertDialog>
-                                <AlertDialogTrigger asChild>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-6 text-[10px] px-2 border-destructive/30 text-destructive hover:bg-destructive/10"
-                                    onClick={(e) => e.stopPropagation()}
-                                    disabled={expiringPlan === tenant.id}
-                                  >
-                                    {expiringPlan === tenant.id ? (
-                                      <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                                    ) : (
-                                      <ShieldOff className="h-3 w-3 mr-1" />
-                                    )}
-                                    Expirar
-                                  </Button>
-                                </AlertDialogTrigger>
-                                <AlertDialogContent className="bg-card border-border" onClick={(e) => e.stopPropagation()}>
-                                  <AlertDialogHeader>
-                                    <AlertDialogTitle>Expirar plano agora?</AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                      O plano de <strong>{tenant.name}</strong> será marcado como expirado imediatamente.
-                                      O cliente precisará efetuar um novo pagamento para reativar o acesso.
-                                    </AlertDialogDescription>
-                                  </AlertDialogHeader>
-                                  <AlertDialogFooter>
-                                    <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                                    <AlertDialogAction
-                                      className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                                      onClick={() => handleExpirePlan(tenant.id)}
-                                    >
-                                      Expirar plano
-                                    </AlertDialogAction>
-                                  </AlertDialogFooter>
-                                </AlertDialogContent>
-                              </AlertDialog>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 text-[10px] px-2 border-destructive/30 text-destructive hover:bg-destructive/10"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmExpireTenant({ id: tenant.id, name: tenant.name });
+                                }}
+                                disabled={expiringPlan === tenant.id}
+                              >
+                                {expiringPlan === tenant.id ? (
+                                  <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                                ) : (
+                                  <ShieldOff className="h-3 w-3 mr-1" />
+                                )}
+                                Expirar
+                              </Button>
                             )}
                           </div>
                         )}
                         <span className="text-xs text-muted-foreground hidden sm:inline">
                           {format(new Date(tenant.created_at), "dd/MM/yyyy")}
                         </span>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
-                              onClick={(e) => e.stopPropagation()}
-                              disabled={deletingTenant === tenant.id}
-                            >
-                              {deletingTenant === tenant.id ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <TrashIcon size={14} />
-                              )}
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent className="bg-card border-border" onClick={(e) => e.stopPropagation()}>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Excluir cliente permanentemente?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Todos os dados de <strong>{tenant.name}</strong> serão excluídos: produtos, pedidos, tokens, configurações e o usuário associado. Esta ação não pode ser desfeita.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                              <AlertDialogAction
-                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                                onClick={() => handleDeleteTenant(tenant.id, tenant.name)}
-                              >
-                                Excluir Permanentemente
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteTenant({ id: tenant.id, name: tenant.name });
+                          }}
+                          disabled={deletingTenant === tenant.id}
+                        >
+                          {deletingTenant === tenant.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <TrashIcon size={14} />
+                          )}
+                        </Button>
                         <Key className={`h-4 w-4 transition-transform ${isExpanded ? "text-primary" : "text-muted-foreground"}`} />
                       </div>
                     </div>
@@ -1813,6 +1818,37 @@ const AdminClientsPage = () => {
                   </div>
                 );
               })}
+
+              {totalPages > 1 && (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-3 border-t border-border">
+                  <span className="text-xs text-muted-foreground">
+                    Mostrando {(safeCurrentPage - 1) * CLIENTS_PAGE_SIZE + 1}–{Math.min(safeCurrentPage * CLIENTS_PAGE_SIZE, filteredTenants.length)} de {filteredTenants.length} clientes
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safeCurrentPage <= 1}
+                    >
+                      <ChevronLeft className="h-4 w-4 mr-1" />
+                      Anterior
+                    </Button>
+                    <span className="text-xs font-medium px-2">
+                      Página {safeCurrentPage} de {totalPages}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safeCurrentPage >= totalPages}
+                    >
+                      Próxima
+                      <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </CardContent>
@@ -2109,6 +2145,61 @@ const AdminClientsPage = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Shared AlertDialog: Expirar plano */}
+      <AlertDialog open={!!confirmExpireTenant} onOpenChange={(open) => { if (!open) setConfirmExpireTenant(null); }}>
+        <AlertDialogContent className="bg-card border-border">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Expirar plano agora?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O plano de <strong>{confirmExpireTenant?.name}</strong> será marcado como expirado imediatamente.
+              O cliente precisará efetuar um novo pagamento para reativar o acesso.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (confirmExpireTenant) {
+                  const target = confirmExpireTenant;
+                  setConfirmExpireTenant(null);
+                  handleExpirePlan(target.id);
+                }
+              }}
+            >
+              Expirar plano
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Shared AlertDialog: Excluir cliente */}
+      <AlertDialog open={!!confirmDeleteTenant} onOpenChange={(open) => { if (!open) setConfirmDeleteTenant(null); }}>
+        <AlertDialogContent className="bg-card border-border">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir cliente permanentemente?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Todos os dados de <strong>{confirmDeleteTenant?.name}</strong> serão excluídos: produtos, pedidos, tokens, configurações e o usuário associado. Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (confirmDeleteTenant) {
+                  const target = confirmDeleteTenant;
+                  setConfirmDeleteTenant(null);
+                  handleDeleteTenant(target.id, target.name);
+                }
+              }}
+            >
+              Excluir Permanentemente
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

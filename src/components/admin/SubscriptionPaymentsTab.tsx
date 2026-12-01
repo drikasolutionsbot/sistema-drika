@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useDeferredValue } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -6,12 +6,16 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Search, Filter, DollarSign, CreditCard, Crown, Clock, CheckCircle2, XCircle, AlertCircle, RefreshCw, Loader2 } from "lucide-react";
+import { Search, Filter, DollarSign, CreditCard, Crown, Clock, CheckCircle2, XCircle, AlertCircle, RefreshCw, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { toast } from "@/hooks/use-toast";
 import { fetchAllRows } from "@/lib/supabasePagination";
 import { formatPlanLabel, isPaidPlan, PLAN_VISUALS } from "@/lib/plans";
+
+const PAYMENTS_PAGE_SIZE = 25;
+const SUB_PAYMENT_COLUMNS =
+  "id, tenant_id, amount_cents, plan, status, payment_provider, payment_id, payer_name, payer_email, period_start, period_end, paid_at, created_at, metadata";
 
 interface SubscriptionPayment {
   id: string;
@@ -52,8 +56,10 @@ const SubscriptionPaymentsTab = () => {
   const [payments, setPayments] = useState<SubscriptionPayment[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState("all");
   const [planFilter, setPlanFilter] = useState("all");
+  const [currentPage, setCurrentPage] = useState(1);
   const [checkingIds, setCheckingIds] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
 
@@ -63,7 +69,7 @@ const SubscriptionPaymentsTab = () => {
         fetchAllRows<any>((from, to) =>
           supabase
             .from("subscription_payments")
-            .select("*")
+            .select(SUB_PAYMENT_COLUMNS)
             .order("created_at", { ascending: false })
             .range(from, to)
         ),
@@ -92,11 +98,17 @@ const SubscriptionPaymentsTab = () => {
     fetchPayments();
   }, [fetchPayments]);
 
-  // Auto-refresh every 15 seconds to catch confirmed payments
+  // Auto-refresh every 60 seconds when tab is visible
   useEffect(() => {
-    const interval = setInterval(fetchPayments, 60000);
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchPayments();
+    }, 60000);
     return () => clearInterval(interval);
   }, [fetchPayments]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearch, statusFilter, planFilter]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -219,8 +231,8 @@ const SubscriptionPaymentsTab = () => {
 
   const filtered = useMemo(() => {
     let result = payments;
-    if (search.trim()) {
-      const q = search.toLowerCase();
+    if (deferredSearch.trim()) {
+      const q = deferredSearch.toLowerCase();
       result = result.filter(
         (p) =>
           p.tenant_name?.toLowerCase().includes(q) ||
@@ -232,11 +244,29 @@ const SubscriptionPaymentsTab = () => {
     if (statusFilter !== "all") result = result.filter((p) => p.status === statusFilter);
     if (planFilter !== "all") result = result.filter((p) => p.plan === planFilter);
     return result;
-  }, [payments, search, statusFilter, planFilter]);
+  }, [payments, deferredSearch, statusFilter, planFilter]);
 
-  const totalRevenue = filtered.filter((p) => p.status === "paid").reduce((s, p) => s + p.amount_cents, 0);
-  const paidCount = filtered.filter((p) => p.status === "paid").length;
-  const pendingCount = filtered.filter((p) => p.status === "pending").length;
+  const { totalRevenue, paidCount, pendingCount } = useMemo(() => {
+    let rev = 0;
+    let paid = 0;
+    let pending = 0;
+    for (const p of filtered) {
+      if (p.status === "paid") {
+        paid += 1;
+        rev += p.amount_cents || 0;
+      } else if (p.status === "pending") {
+        pending += 1;
+      }
+    }
+    return { totalRevenue: rev, paidCount: paid, pendingCount: pending };
+  }, [filtered]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAYMENTS_PAGE_SIZE));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedPayments = useMemo(() => {
+    const start = (safeCurrentPage - 1) * PAYMENTS_PAGE_SIZE;
+    return filtered.slice(start, start + PAYMENTS_PAGE_SIZE);
+  }, [filtered, safeCurrentPage]);
 
   const renderStatus = (status: string) => {
     const config = STATUS_CONFIG[status] || STATUS_CONFIG.pending;
@@ -341,7 +371,7 @@ const SubscriptionPaymentsTab = () => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filtered.map((payment) => {
+                  {paginatedPayments.map((payment) => {
                     const isChecking = checkingIds.has(payment.id);
                     return (
                       <TableRow key={payment.id}>
@@ -396,6 +426,36 @@ const SubscriptionPaymentsTab = () => {
                   })}
                 </TableBody>
               </Table>
+              {totalPages > 1 && (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-4 mt-2 border-t border-border">
+                  <span className="text-xs text-muted-foreground">
+                    Mostrando {(safeCurrentPage - 1) * PAYMENTS_PAGE_SIZE + 1}–{Math.min(safeCurrentPage * PAYMENTS_PAGE_SIZE, filtered.length)} de {filtered.length} pagamentos
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safeCurrentPage <= 1}
+                    >
+                      <ChevronLeft className="h-4 w-4 mr-1" />
+                      Anterior
+                    </Button>
+                    <span className="text-xs font-medium px-2">
+                      Página {safeCurrentPage} de {totalPages}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safeCurrentPage >= totalPages}
+                    >
+                      Próxima
+                      <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </CardContent>

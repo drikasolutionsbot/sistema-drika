@@ -46,7 +46,8 @@ const AdminAuditLogsPage = () => {
   const [total, setTotal] = useState(0);
 
   useEffect(() => {
-    const fetchLogs = async () => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       setLoading(true);
       let query = (supabase as any)
         .from("admin_audit_logs")
@@ -62,11 +63,16 @@ const AdminAuditLogsPage = () => {
       }
 
       const { data, count } = await query;
+      if (cancelled) return;
       setLogs(data || []);
       setTotal(count || 0);
       setLoading(false);
+    }, search.trim() ? 250 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
     };
-    fetchLogs();
   }, [page, entityFilter, search]);
 
   const getConfig = (action: string) => ACTION_CONFIG[action] || ACTION_CONFIG.default;

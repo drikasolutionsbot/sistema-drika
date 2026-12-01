@@ -590,8 +590,14 @@ export default function AdminWalletPage() {
     }
   };
 
-  // Load all admin data
+  const loadInFlightRef = useRef<boolean>(false);
+  const lastBalanceFetchAtRef = useRef<number>(0);
+
+  // Load all admin data (in parallel, non-blocking external balance lookup)
   const loadData = useCallback(async (isRefresh = false, silent = false) => {
+    if (loadInFlightRef.current && silent) return;
+    loadInFlightRef.current = true;
+
     if (silent) {
       // Atualização silenciosa em tempo real / polling, sem travar tela ou piscar botões
     } else if (isRefresh) {
@@ -600,16 +606,43 @@ export default function AdminWalletPage() {
       setLoading(true);
     }
 
+    // Dispara consulta externa ao MisticPay em paralelo sem bloquear o painel (máx 1x a cada 30s em silent)
+    const nowMs = Date.now();
+    if (!silent || nowMs - lastBalanceFetchAtRef.current > 30_000) {
+      lastBalanceFetchAtRef.current = nowMs;
+      supabase.functions
+        .invoke("wallet-gateway-balance", {
+          body: { tenant_id: "central", provider_key: "misticpay" },
+        })
+        .then((balRes) => {
+          if (typeof balRes.data?.balance_cents === "number") {
+            setMisticBalanceCents(balRes.data.balance_cents);
+          }
+        })
+        .catch((balErr) => {
+          console.warn("Could not load MisticPay live balance:", balErr);
+        });
+    }
+
     try {
+      const [mSettled, wSettled, wlSettled, aSettled, sSettled, cfgSettled] = await Promise.allSettled([
+        supabase.functions.invoke("manage-wallet", { body: { action: "admin_metrics" } }),
+        supabase.functions.invoke("manage-wallet", { body: { action: "admin_list_withdrawals", status: "all" } }),
+        supabase.functions.invoke("manage-wallet", { body: { action: "admin_list_wallets" } }),
+        supabase.functions.invoke("manage-wallet", { body: { action: "admin_audit_sales" } }),
+        supabase.functions.invoke("manage-gateway-settings", { body: { action: "get_split_mode" } }),
+        supabase
+          .from("landing_config")
+          .select("split_fixed_fee_cents, split_percent_fee, min_withdrawal_cents, withdrawal_fee_cents, weekly_free_withdrawals")
+          .limit(1)
+          .maybeSingle(),
+      ]);
+
       // 1. Metrics
-      const mRes = await supabase.functions.invoke("manage-wallet", {
-        body: { action: "admin_metrics" },
-      });
-      if (mRes.data?.metrics) {
-        const nextMetrics = mRes.data.metrics;
+      if (mSettled.status === "fulfilled" && mSettled.value.data?.metrics) {
+        const nextMetrics = mSettled.value.data.metrics;
         setMetrics(nextMetrics);
 
-        // Detecta se entrou novo saque pendente
         const curPending = nextMetrics.pending_count || 0;
         if (prevPendingCountRef.current !== null && curPending > prevPendingCountRef.current) {
           if (soundEnabledRef.current) {
@@ -624,76 +657,48 @@ export default function AdminWalletPage() {
       }
 
       // 2. Withdrawals
-      const wRes = await supabase.functions.invoke("manage-wallet", {
-        body: { action: "admin_list_withdrawals", status: "all" },
-      });
-      if (wRes.data?.withdrawals) setWithdrawals(wRes.data.withdrawals);
+      if (wSettled.status === "fulfilled" && wSettled.value.data?.withdrawals) {
+        setWithdrawals(wSettled.value.data.withdrawals);
+      }
 
       // 3. Wallets
-      const wlRes = await supabase.functions.invoke("manage-wallet", {
-        body: { action: "admin_list_wallets" },
-      });
-      if (wlRes.data?.wallets) setWallets(wlRes.data.wallets);
+      if (wlSettled.status === "fulfilled" && wlSettled.value.data?.wallets) {
+        setWallets(wlSettled.value.data.wallets);
+      }
 
       // 4. Audit Sales & Inflows
-      const aRes = await supabase.functions.invoke("manage-wallet", {
-        body: { action: "admin_audit_sales" },
-      });
-      if (aRes.data) {
-        setAuditSales(aRes.data.sales || []);
-        setAuditDeposits(aRes.data.deposits || []);
-        setAuditSummary(aRes.data.summary || null);
+      if (aSettled.status === "fulfilled" && aSettled.value.data) {
+        setAuditSales(aSettled.value.data.sales || []);
+        setAuditDeposits(aSettled.value.data.deposits || []);
+        setAuditSummary(aSettled.value.data.summary || null);
       }
 
       // 5. Split Wallet Mode
-      const sRes = await supabase.functions.invoke("manage-gateway-settings", {
-        body: { action: "get_split_mode" },
-      });
-      if (sRes.data && typeof sRes.data.enabled === "boolean") {
-        setSplitWalletEnabled(sRes.data.enabled);
+      if (sSettled.status === "fulfilled" && sSettled.value.data && typeof sSettled.value.data.enabled === "boolean") {
+        setSplitWalletEnabled(sSettled.value.data.enabled);
       }
 
-      // 6. MisticPay Live Central Balance (API)
-      try {
-        const balRes = await supabase.functions.invoke("wallet-gateway-balance", {
-          body: { tenant_id: "central", provider_key: "misticpay" },
-        });
-        if (typeof balRes.data?.balance_cents === "number") {
-          setMisticBalanceCents(balRes.data.balance_cents);
+      // 6. Dynamic Split Fees & Withdrawal Rules from landing_config
+      if (cfgSettled.status === "fulfilled" && cfgSettled.value.data) {
+        const landingCfg = cfgSettled.value.data;
+        if (typeof landingCfg.split_fixed_fee_cents === "number") {
+          setSplitFixedFeeCents(landingCfg.split_fixed_fee_cents);
         }
-      } catch (balErr) {
-        console.warn("Could not load MisticPay live balance:", balErr);
-      }
-
-      // 7. Dynamic Split Fees & Withdrawal Rules from landing_config
-      try {
-        const { data: landingCfg } = await supabase
-          .from("landing_config")
-          .select("split_fixed_fee_cents, split_percent_fee, min_withdrawal_cents, withdrawal_fee_cents, weekly_free_withdrawals")
-          .limit(1)
-          .maybeSingle();
-        if (landingCfg) {
-          if (typeof landingCfg.split_fixed_fee_cents === "number") {
-            setSplitFixedFeeCents(landingCfg.split_fixed_fee_cents);
-          }
-          if (landingCfg.split_percent_fee !== null && landingCfg.split_percent_fee !== undefined) {
-            setSplitPercentFee(Number(landingCfg.split_percent_fee));
-          }
-          if (typeof landingCfg.min_withdrawal_cents === "number") {
-            setMinWithdrawalCents(landingCfg.min_withdrawal_cents);
-            setEditMinWithdrawalInput((landingCfg.min_withdrawal_cents / 100).toFixed(2).replace(".", ","));
-          }
-          if (typeof landingCfg.withdrawal_fee_cents === "number") {
-            setWithdrawalFeeCents(landingCfg.withdrawal_fee_cents);
-            setEditWithdrawalFeeInput((landingCfg.withdrawal_fee_cents / 100).toFixed(2).replace(".", ","));
-          }
-          if (typeof landingCfg.weekly_free_withdrawals === "number") {
-            setWeeklyFreeWithdrawals(landingCfg.weekly_free_withdrawals);
-            setEditWeeklyFreeInput(String(landingCfg.weekly_free_withdrawals));
-          }
+        if (landingCfg.split_percent_fee !== null && landingCfg.split_percent_fee !== undefined) {
+          setSplitPercentFee(Number(landingCfg.split_percent_fee));
         }
-      } catch (cfgErr) {
-        console.warn("Could not load dynamic split fees & withdrawal rules:", cfgErr);
+        if (typeof landingCfg.min_withdrawal_cents === "number") {
+          setMinWithdrawalCents(landingCfg.min_withdrawal_cents);
+          setEditMinWithdrawalInput((landingCfg.min_withdrawal_cents / 100).toFixed(2).replace(".", ","));
+        }
+        if (typeof landingCfg.withdrawal_fee_cents === "number") {
+          setWithdrawalFeeCents(landingCfg.withdrawal_fee_cents);
+          setEditWithdrawalFeeInput((landingCfg.withdrawal_fee_cents / 100).toFixed(2).replace(".", ","));
+        }
+        if (typeof landingCfg.weekly_free_withdrawals === "number") {
+          setWeeklyFreeWithdrawals(landingCfg.weekly_free_withdrawals);
+          setEditWeeklyFreeInput(String(landingCfg.weekly_free_withdrawals));
+        }
       }
     } catch (err: any) {
       console.error("Error loading admin wallet data:", err);
@@ -705,6 +710,7 @@ export default function AdminWalletPage() {
         });
       }
     } finally {
+      loadInFlightRef.current = false;
       if (!silent) {
         setLoading(false);
         setRefreshing(false);
@@ -751,7 +757,15 @@ export default function AdminWalletPage() {
   useEffect(() => {
     loadData();
 
-    // Realtime: auto-refresh imediato quando clientes solicitam saque, quando pedidos entram ou carteiras mudam
+    let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSilentRefresh = () => {
+      if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
+      realtimeDebounceTimer = setTimeout(() => {
+        loadData(true, true);
+      }, 1500);
+    };
+
+    // Realtime: auto-refresh imediato com debounce quando clientes solicitam saque, pedidos entram ou carteiras mudam
     const channel = supabase
       .channel("admin-wallet-realtime-live")
       .on(
@@ -768,39 +782,38 @@ export default function AdminWalletPage() {
               description: `Valor: ${formatBRL(newTx.amount_cents || 0)} aguardando aprovação.`,
             });
           }
-          loadData(true, true);
+          scheduleSilentRefresh();
         }
       )
       .on(
         "postgres_changes" as any,
         { event: "UPDATE", schema: "public", table: "wallet_transactions" },
-        () => loadData(true, true)
+        scheduleSilentRefresh
       )
       .on(
         "postgres_changes" as any,
         { event: "DELETE", schema: "public", table: "wallet_transactions" },
-        () => loadData(true, true)
+        scheduleSilentRefresh
       )
       .on(
         "postgres_changes" as any,
         { event: "*", schema: "public", table: "wallets" },
-        () => loadData(true, true)
+        scheduleSilentRefresh
       )
       .on(
         "postgres_changes" as any,
-        { event: "*", schema: "public", table: "orders" },
-        () => loadData(true, true)
+        { event: "UPDATE", schema: "public", table: "orders", filter: "status=eq.paid" },
+        scheduleSilentRefresh
       )
-      .subscribe((status) => {
-        console.log("[Realtime] Carteira admin conectado:", status);
-      });
+      .subscribe();
 
-    // Fallback: Polling a cada 10s para garantir atualização mesmo em caso de perda temporária de socket
+    // Fallback: Polling a cada 45s somente se aba estiver visível
     const pollInterval = setInterval(() => {
-      loadData(true, true);
-    }, 10000);
+      if (!document.hidden) loadData(true, true);
+    }, 45000);
 
     return () => {
+      if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
       clearInterval(pollInterval);
       supabase.removeChannel(channel);
     };

@@ -1,4 +1,5 @@
 // DrikaHub
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -10,62 +11,71 @@ import { TenantProvider } from "@/contexts/TenantContext";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import LoginPage from "./pages/LoginPage";
-import ResetPasswordPage from "./pages/ResetPasswordPage";
-import SignupPage from "./pages/SignupPage";
 import AdminLoginPage from "./pages/admin/AdminLoginPage";
-import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
-import AdminPaymentsPage from "./pages/admin/AdminPaymentsPage";
-import AdminClientsPage from "./pages/admin/AdminClientsPage";
-import AdminSupportPage from "./pages/admin/AdminSupportPage";
-import AdminLandingConfigPage from "./pages/admin/AdminLandingConfigPage";
-import AdminAnalyticsPage from "./pages/admin/AdminAnalyticsPage";
-import AdminAuditLogsPage from "./pages/admin/AdminAuditLogsPage";
-import AdminPermissionsPage from "./pages/admin/AdminPermissionsPage";
-import AdminMarketplacePage from "./pages/admin/AdminMarketplacePage";
-import AdminTutorialsPage from "./pages/admin/AdminTutorialsPage";
-import AdminFeedbacksPage from "./pages/admin/AdminFeedbacksPage";
-import OnboardingPage from "./pages/OnboardingPage";
-import DashboardPage from "./pages/DashboardPage";
-import StorePage from "./pages/StorePage";
-import ChannelsPage from "./pages/ChannelsPage";
-import CouponsPage from "./pages/CouponsPage";
-
-import PaymentsPage from "./pages/PaymentsPage";
-import TicketsPage from "./pages/TicketsPage";
-import FinancePage from "./pages/FinancePage";
-import SettingsPage from "./pages/SettingsPage";
-import CustomizationPage from "./pages/CustomizationPage";
-import BotCustomizationPage from "./pages/BotCustomizationPage";
-import ResourcesPage from "./pages/ResourcesPage";
-import RolesPage from "./pages/RolesPage";
-import WelcomePage from "./pages/WelcomePage";
-import AutomationsPage from "./pages/AutomationsPage";
-import ProtectionPage from "./pages/ProtectionPage";
-import ECloudPage from "./pages/ECloudPage";
-import SupportPage from "./pages/SupportPage";
-import ApprovalsPage from "./pages/ApprovalsPage";
-import VerificationPage from "./pages/VerificationPage";
-import TermsPage from "./pages/TermsPage";
-import PrivacyPage from "./pages/PrivacyPage";
 import LandingPage from "./pages/LandingPage";
 import NotFound from "./pages/NotFound";
-import PreviewPage from "./pages/PreviewPage";
-import AIAssistantPage from "./pages/AIAssistantPage";
-import TutorialsPage from "./pages/TutorialsPage";
-import MarketplacePage from "./pages/MarketplacePage";
-import VerifyResultPage from "./pages/VerifyResultPage";
-import VerifyRedirectPage from "./pages/VerifyRedirectPage";
-import GiveawaysPage from "./pages/GiveawaysPage";
-import EmbedsPage from "./pages/EmbedsPage";
-
-import AdminBotConfigPage from "./pages/admin/AdminBotConfigPage";
-import AdminGlobalMarketplacePage from "./pages/admin/AdminGlobalMarketplacePage";
-import VerifiedMembersPage from "./pages/VerifiedMembersPage";
-import TranscriptPage from "./pages/TranscriptPage";
-import DmTemplatesPage from "./pages/DmTemplatesPage";
-import WalletPage from "./pages/WalletPage";
-import AdminWalletPage from "./pages/admin/AdminWalletPage";
 import { getTokenSession } from "@/lib/tokenSession";
+
+const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));
+const SignupPage = lazy(() => import("./pages/SignupPage"));
+const OnboardingPage = lazy(() => import("./pages/OnboardingPage"));
+const TermsPage = lazy(() => import("./pages/TermsPage"));
+const PrivacyPage = lazy(() => import("./pages/PrivacyPage"));
+const PreviewPage = lazy(() => import("./pages/PreviewPage"));
+const VerifyResultPage = lazy(() => import("./pages/VerifyResultPage"));
+const VerifyRedirectPage = lazy(() => import("./pages/VerifyRedirectPage"));
+const TranscriptPage = lazy(() => import("./pages/TranscriptPage"));
+
+// Admin pages (code-split)
+const AdminDashboardPage = lazy(() => import("./pages/admin/AdminDashboardPage"));
+const AdminPaymentsPage = lazy(() => import("./pages/admin/AdminPaymentsPage"));
+const AdminWalletPage = lazy(() => import("./pages/admin/AdminWalletPage"));
+const AdminClientsPage = lazy(() => import("./pages/admin/AdminClientsPage"));
+const AdminSupportPage = lazy(() => import("./pages/admin/AdminSupportPage"));
+const AdminLandingConfigPage = lazy(() => import("./pages/admin/AdminLandingConfigPage"));
+const AdminAnalyticsPage = lazy(() => import("./pages/admin/AdminAnalyticsPage"));
+const AdminAuditLogsPage = lazy(() => import("./pages/admin/AdminAuditLogsPage"));
+const AdminPermissionsPage = lazy(() => import("./pages/admin/AdminPermissionsPage"));
+const AdminMarketplacePage = lazy(() => import("./pages/admin/AdminMarketplacePage"));
+const AdminTutorialsPage = lazy(() => import("./pages/admin/AdminTutorialsPage"));
+const AdminFeedbacksPage = lazy(() => import("./pages/admin/AdminFeedbacksPage"));
+const AdminBotConfigPage = lazy(() => import("./pages/admin/AdminBotConfigPage"));
+const AdminGlobalMarketplacePage = lazy(() => import("./pages/admin/AdminGlobalMarketplacePage"));
+
+// Dashboard pages (code-split)
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const AIAssistantPage = lazy(() => import("./pages/AIAssistantPage"));
+const StorePage = lazy(() => import("./pages/StorePage"));
+const MarketplacePage = lazy(() => import("./pages/MarketplacePage"));
+const ChannelsPage = lazy(() => import("./pages/ChannelsPage"));
+const CouponsPage = lazy(() => import("./pages/CouponsPage"));
+const PaymentsPage = lazy(() => import("./pages/PaymentsPage"));
+const TicketsPage = lazy(() => import("./pages/TicketsPage"));
+const FinancePage = lazy(() => import("./pages/FinancePage"));
+const WalletPage = lazy(() => import("./pages/WalletPage"));
+const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const CustomizationPage = lazy(() => import("./pages/CustomizationPage"));
+const BotCustomizationPage = lazy(() => import("./pages/BotCustomizationPage"));
+const ResourcesPage = lazy(() => import("./pages/ResourcesPage"));
+const RolesPage = lazy(() => import("./pages/RolesPage"));
+const WelcomePage = lazy(() => import("./pages/WelcomePage"));
+const AutomationsPage = lazy(() => import("./pages/AutomationsPage"));
+const ProtectionPage = lazy(() => import("./pages/ProtectionPage"));
+const VerificationPage = lazy(() => import("./pages/VerificationPage"));
+const VerifiedMembersPage = lazy(() => import("./pages/VerifiedMembersPage"));
+const ECloudPage = lazy(() => import("./pages/ECloudPage"));
+const SupportPage = lazy(() => import("./pages/SupportPage"));
+const TutorialsPage = lazy(() => import("./pages/TutorialsPage"));
+const GiveawaysPage = lazy(() => import("./pages/GiveawaysPage"));
+const EmbedsPage = lazy(() => import("./pages/EmbedsPage"));
+const DmTemplatesPage = lazy(() => import("./pages/DmTemplatesPage"));
+
+const PageLoader = () => (
+  <div className="flex h-screen items-center justify-center bg-background">
+    <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+  </div>
+);
 
 const queryClient = new QueryClient();
 
@@ -173,7 +183,9 @@ const App = () => (
           <Sonner />
           <BrowserRouter>
             <AuthProvider>
-              <AppRoutes />
+              <Suspense fallback={<PageLoader />}>
+                <AppRoutes />
+              </Suspense>
             </AuthProvider>
           </BrowserRouter>
         </TooltipProvider>

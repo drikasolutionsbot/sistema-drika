@@ -7,6 +7,17 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
+type CachedBotGuild = {
+  id: string;
+  name: string;
+  icon: string | null;
+  member_count: number;
+  presence_count: number;
+};
+
+const BOT_GUILDS_CACHE_TTL_MS = 30_000;
+const botGuildsIsolateCache = new Map<string, { data: Record<string, CachedBotGuild>; expiresAt: number }>();
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -30,15 +41,23 @@ serve(async (req) => {
         });
       }
 
-      const guildsMap: Record<
-        string,
-        { id: string; name: string; icon: string | null; member_count: number; presence_count: number }
-      > = {};
+      const withCounts = body.with_counts !== false;
+      const cacheKey = withCounts ? "with_counts" : "basic";
+      const cached = botGuildsIsolateCache.get(cacheKey) || (!withCounts ? botGuildsIsolateCache.get("with_counts") : undefined);
+      if (cached && cached.expiresAt > Date.now() && !body.force_refresh) {
+        return new Response(JSON.stringify({ guilds: cached.data, cached: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const guildsMap: Record<string, CachedBotGuild> = {};
 
       let afterId: string | null = null;
       for (let page = 0; page < 10; page++) {
         const url = new URL("https://discord.com/api/v10/users/@me/guilds");
-        url.searchParams.set("with_counts", "true");
+        if (withCounts) {
+          url.searchParams.set("with_counts", "true");
+        }
         url.searchParams.set("limit", "200");
         if (afterId) {
           url.searchParams.set("after", afterId);
@@ -74,6 +93,11 @@ serve(async (req) => {
         }
         afterId = guildsList[guildsList.length - 1].id;
       }
+
+      botGuildsIsolateCache.set(cacheKey, {
+        data: guildsMap,
+        expiresAt: Date.now() + BOT_GUILDS_CACHE_TTL_MS,
+      });
 
       return new Response(JSON.stringify({ guilds: guildsMap }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -111,28 +135,29 @@ serve(async (req) => {
       );
     }
 
-    // Fetch guild info
-    const res = await fetch(`https://discord.com/api/v10/guilds/${guild_id}?with_counts=true`, {
-      headers: { Authorization: `Bot ${botToken}` },
-    });
+    // Fetch guild info and roles in parallel
+    const [res, rolesRes] = await Promise.all([
+      fetch(`https://discord.com/api/v10/guilds/${guild_id}?with_counts=true`, {
+        headers: { Authorization: `Bot ${botToken}` },
+      }),
+      fetch(`https://discord.com/api/v10/guilds/${guild_id}/roles`, {
+        headers: { Authorization: `Bot ${botToken}` },
+      }),
+    ]);
 
     if (!res.ok) {
       const text = await res.text();
+      await rolesRes.text().catch(() => {});
       throw new Error(`Discord API error [${res.status}]: ${text}`);
     }
 
     const guild = await res.json();
 
-    // Also fetch roles
-    const rolesRes = await fetch(`https://discord.com/api/v10/guilds/${guild_id}/roles`, {
-      headers: { Authorization: `Bot ${botToken}` },
-    });
-
     let roles: any[] = [];
     if (rolesRes.ok) {
       roles = await rolesRes.json();
     } else {
-      await rolesRes.text(); // consume body
+      await rolesRes.text().catch(() => {});
     }
 
     return new Response(

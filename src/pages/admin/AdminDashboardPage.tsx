@@ -4,9 +4,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Users, Store, CreditCard, DollarSign, TrendingUp, ShoppingCart, Crown, ArrowUpRight, ArrowDownRight, Server, Bot } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { fetchAllRows } from "@/lib/supabasePagination";
+import { fetchBotGuildsCached } from "@/lib/adminCache";
 import { formatPlanLabel } from "@/lib/plans";
 import {
   computeAdminDashboardStats,
+  countConnectedBotGuilds,
   type AdminDashboardStatsSummary,
   type AdminSubscriptionPaymentRecord,
   type AdminTenantRecord,
@@ -48,9 +50,14 @@ const AdminDashboardPage = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
     const fetchAll = async () => {
+      // Kick off Discord bot guild resolution in parallel WITHOUT blocking dashboard KPIs/charts
+      const guildsPromise = fetchBotGuildsCached({ withCounts: false });
+
       try {
-        const [tenants, subs, recentRes, guildRes] = await Promise.all([
+        const [tenants, paidSubs, totalSubsRes, pendingSubsRes, recentRes] = await Promise.all([
           fetchAllRows<AdminTenantRecord>((from, to) =>
             supabase
               .from("tenants")
@@ -60,27 +67,31 @@ const AdminDashboardPage = () => {
           fetchAllRows<AdminSubscriptionPaymentRecord>((from, to) =>
             supabase
               .from("subscription_payments")
-              .select("id, tenant_id, plan, status, amount_cents, paid_at, created_at, payer_name, payer_email, metadata")
+              .select("id, tenant_id, plan, status, amount_cents, paid_at, created_at, payer_name, payer_email")
+              .eq("status", "paid")
               .range(from, to)
           ),
+          supabase
+            .from("subscription_payments")
+            .select("id", { count: "exact", head: true }),
+          supabase
+            .from("subscription_payments")
+            .select("id", { count: "exact", head: true })
+            .eq("status", "pending"),
           supabase
             .from("subscription_payments")
             .select("id, tenant_id, plan, status, amount_cents, paid_at, created_at, payer_name, metadata, tenants:tenant_id(name)")
             .order("created_at", { ascending: false })
             .limit(8),
-          supabase.functions
-            .invoke("discord-guild-info", { body: { action: "list_bot_guilds" } })
-            .catch(() => ({ data: null, error: true })),
         ]);
 
-        const connectedGuildIds = guildRes?.data?.guilds
-          ? new Set<string>(Object.keys(guildRes.data.guilds))
-          : null;
+        if (cancelled) return;
 
         const computed = computeAdminDashboardStats({
           tenants,
-          subs,
-          connectedGuildIds,
+          subs: paidSubs,
+          totalSubscriptionsCount: totalSubsRes.count ?? paidSubs.length,
+          pendingSubscriptionsCount: pendingSubsRes.count ?? 0,
           now: new Date(),
         });
 
@@ -89,11 +100,27 @@ const AdminDashboardPage = () => {
         setRevenueChart(computed.revenueChart);
         setTopTenants(computed.topTenants);
         setRecentSubs(recentRes.data || []);
-      } finally {
         setLoading(false);
+
+        const guilds = await guildsPromise;
+        if (cancelled) return;
+        const guildKeys = Object.keys(guilds);
+        if (guildKeys.length > 0) {
+          const connectedGuildIds = new Set<string>(guildKeys);
+          const activeBots = countConnectedBotGuilds(tenants, connectedGuildIds);
+          setStats((prev) => ({ ...prev, activeBots }));
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     };
     fetchAll();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const revenueGrowth = stats.revenueLastMonth > 0
@@ -268,11 +295,14 @@ const AdminDashboardPage = () => {
         
         <Card className="bg-gradient-to-br from-[#1c121e] to-[#120a13] border-[#311f32] overflow-hidden">
           <CardContent className="p-6 relative">
-            {/* Glow effect */}
-            <div className="absolute top-0 left-0 w-full h-full pointer-events-none">
-              <div className="absolute top-[-50px] left-[-50px] w-[200px] h-[200px] bg-pink-500/10 rounded-full blur-[80px]" />
-              <div className="absolute bottom-[-50px] right-[-50px] w-[200px] h-[200px] bg-purple-500/10 rounded-full blur-[80px]" />
-            </div>
+            {/* Glow effect (radial gradient without expensive full-layer GPU blur) */}
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  "radial-gradient(circle at 8% 8%, rgba(236,72,153,0.12), transparent 45%), radial-gradient(circle at 92% 92%, rgba(168,85,247,0.12), transparent 45%)",
+              }}
+            />
 
             <div className="relative z-10">
               <div className="flex items-center gap-3 mb-6">

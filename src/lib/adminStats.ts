@@ -157,6 +157,23 @@ export function buildPlanDistribution(
 }
 
 /**
+ * Conta quantos tenants com bot configurado estão conectados nas guilds atuais do bot.
+ */
+export function countConnectedBotGuilds(
+  tenants: Pick<AdminTenantRecord, "discord_guild_id">[],
+  connectedGuildIds?: Set<string> | null
+): number | null {
+  if (!connectedGuildIds) return null;
+  let active = 0;
+  for (const t of tenants) {
+    if (t.discord_guild_id && connectedGuildIds.has(t.discord_guild_id)) {
+      active += 1;
+    }
+  }
+  return active;
+}
+
+/**
  * Calcula métricas consolidadas do Dashboard Administrativo sem inflar assinaturas pagas
  * com tentativas pendentes/abandonadas e classificando planos expirados corretamente.
  */
@@ -164,11 +181,15 @@ export function computeAdminDashboardStats({
   tenants,
   subs,
   connectedGuildIds,
+  totalSubscriptionsCount,
+  pendingSubscriptionsCount,
   now = new Date(),
 }: {
   tenants: AdminTenantRecord[];
   subs: AdminSubscriptionPaymentRecord[];
   connectedGuildIds?: Set<string> | null;
+  totalSubscriptionsCount?: number;
+  pendingSubscriptionsCount?: number;
   now?: Date;
 }): AdminDashboardComputation {
   const nowMs = now.getTime();
@@ -269,9 +290,9 @@ export function computeAdminDashboardStats({
       masterActiveTenants: counts.master,
       freeTenants: counts.free,
       expiredPaidTenants: counts.expired,
-      subscriptions: subs.length,
+      subscriptions: totalSubscriptionsCount ?? subs.length,
       paidSubs: paidSubsList.length,
-      pendingSubs: pendingSubsList.length,
+      pendingSubs: pendingSubscriptionsCount ?? pendingSubsList.length,
       subsThisMonth,
       subsLastMonth,
       revenue,

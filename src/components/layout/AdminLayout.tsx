@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
 import { Outlet, Navigate, Link, useLocation } from "react-router-dom";
 import { useAdmin } from "@/contexts/AdminContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -421,7 +421,7 @@ export const AdminLayout = () => {
         .from("subscription_payments")
         .select("id, tenant_id, plan, status, amount_cents, paid_at, created_at, metadata, tenants:tenant_id(name)")
         .order("created_at", { ascending: false })
-        .limit(20),
+        .limit(15),
       (supabase as any)
         .from("tenants")
         .select("id, name, plan, created_at")
@@ -451,7 +451,7 @@ export const AdminLayout = () => {
         title: `💸 Saque pendente: ${valor}`,
         desc: `${tenantName} — PIX: ${w.pix_key || "Chave pendente"}`,
         time: timeAgo(w.created_at),
-        read: readIds.has(`withdraw-${w.id}`),
+        read: false,
         type: "withdrawal_pending",
       });
     }
@@ -464,7 +464,7 @@ export const AdminLayout = () => {
           title: `🎉 Plano ${formatPlanLabel(p.plan, p.metadata?.cycle)} ativado`,
           desc: `${tenantName} — R$ ${(p.amount_cents / 100).toFixed(2)}`,
           time: timeAgo(p.paid_at || p.created_at),
-          read: readIds.has(`pay-${p.id}`),
+          read: false,
           type: "pro_activated",
         });
       } else if (p.status === "pending") {
@@ -473,7 +473,7 @@ export const AdminLayout = () => {
           title: "⏳ Pagamento pendente",
           desc: `${tenantName} — R$ ${(p.amount_cents / 100).toFixed(2)}`,
           time: timeAgo(p.created_at),
-          read: readIds.has(`pay-${p.id}`),
+          read: false,
           type: "payment",
         });
       }
@@ -485,13 +485,13 @@ export const AdminLayout = () => {
         title: "👤 Nova loja criada",
         desc: `${t.name} — plano ${formatPlanLabel(t.plan)}`,
         time: timeAgo(t.created_at),
-        read: readIds.has(`tenant-${t.id}`),
+        read: false,
         type: "new_tenant",
       });
     }
 
     setNotifications(notifs.slice(0, 30));
-  }, [readIds]);
+  }, []);
 
   useEffect(() => {
     if (isSuperAdmin) fetchNotifications();
@@ -499,6 +499,15 @@ export const AdminLayout = () => {
 
   useEffect(() => {
     if (!isSuperAdmin) return;
+
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = (includePendingCount: boolean) => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (includePendingCount) fetchPendingCount();
+        fetchNotifications();
+      }, 1200);
+    };
 
     const channel = supabase
       .channel("admin-notifications")
@@ -526,8 +535,7 @@ export const AdminLayout = () => {
               },
             });
 
-            fetchPendingCount();
-            fetchNotifications();
+            scheduleRefresh(true);
           }
         }
       )
@@ -537,8 +545,7 @@ export const AdminLayout = () => {
         (payload: any) => {
           const row = payload.new;
           if (row?.type === "withdrawal") {
-            fetchPendingCount();
-            fetchNotifications();
+            scheduleRefresh(true);
           }
         }
       )
@@ -547,10 +554,12 @@ export const AdminLayout = () => {
         { event: "*", schema: "public", table: "subscription_payments" },
         (payload: any) => {
           const row = payload.new;
-          if (row?.status === "paid") {
+          if (row?.status === "paid" && payload.old?.status !== "paid") {
             toast.success(`🎉 Plano ${formatPlanLabel(row.plan, row.metadata?.cycle)} ativado!`, { description: `Tenant ${row.tenant_id}` });
           }
-          fetchNotifications();
+          if (row?.status === "paid" || row?.status === "pending") {
+            scheduleRefresh(false);
+          }
         }
       )
       .on(
@@ -559,12 +568,15 @@ export const AdminLayout = () => {
         (payload: any) => {
           const row = payload.new;
           toast.info(`👤 Nova loja: ${row.name}`, { description: `Plano: ${formatPlanLabel(row.plan)}` });
-          fetchNotifications();
+          scheduleRefresh(false);
         }
       )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      supabase.removeChannel(channel);
+    };
   }, [isSuperAdmin, fetchNotifications, fetchPendingCount]);
 
   // ── Realtime: listen for new PAID orders (all tenants via service-level subscription) ──
@@ -623,12 +635,19 @@ export const AdminLayout = () => {
     return () => { supabase.removeChannel(saleChannel); };
   }, [isSuperAdmin]);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const notificationsWithRead = useMemo(
+    () => notifications.map((n) => ({ ...n, read: readIds.has(n.id) })),
+    [notifications, readIds]
+  );
+
+  const unreadCount = useMemo(
+    () => notificationsWithRead.filter((n) => !n.read).length,
+    [notificationsWithRead]
+  );
 
   const markAllRead = () => {
     const allIds = new Set(notifications.map(n => n.id));
     setReadIds(allIds);
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
     localStorage.setItem("admin_read_notif_ids", JSON.stringify([...allIds]));
   };
 
@@ -775,13 +794,13 @@ export const AdminLayout = () => {
                   )}
                 </div>
                 <div className="max-h-[360px] overflow-y-auto">
-                  {notifications.length === 0 ? (
+                  {notificationsWithRead.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-10 text-muted-foreground">
                       <Inbox className="h-8 w-8 mb-2 opacity-30" />
                       <p className="text-sm">Nenhuma notificação</p>
                     </div>
                   ) : (
-                    notifications.map(n => (
+                    notificationsWithRead.map(n => (
                       <Link
                         key={n.id}
                         to={n.type === "new_tenant" ? "/admin/clientes" : (n.type === "withdrawal_pending" ? "/admin/carteira" : "/admin/pagamentos")}
@@ -816,7 +835,15 @@ export const AdminLayout = () => {
 
         {/* Main content */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-6">
-          <Outlet />
+          <Suspense
+            fallback={
+              <div className="flex h-64 items-center justify-center">
+                <div className="h-7 w-7 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
