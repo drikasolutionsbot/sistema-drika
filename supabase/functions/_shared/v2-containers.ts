@@ -187,20 +187,8 @@ export function buildCartReviewPayload(input: {
     ? `• ${safeQty}x **${input.productName}** — \`${input.fieldName}\``
     : `• ${safeQty}x **${input.productName}**`;
 
-  const metaParts = [
-    `**Itens:** \`${safeQty}\``,
-    `**Subtotal:** \`${input.subtotalFormatted || input.totalFormatted}\``,
-    `**Total:** \`${input.totalFormatted}\``,
-  ];
-  const secondParts = [
-    `**Preço unitário:** \`${input.unitPriceFormatted}\``,
-    input.paymentMethod ? `**Pagamento:** \`${input.paymentMethod}\`` : null,
-    input.stockCount ? `**Estoque:** \`${input.stockCount}\`` : null,
-  ].filter(Boolean);
-
   const detailLines: string[] = [
-    metaParts.join(" · "),
-    secondParts.join(" · "),
+    `**Itens:** \`${safeQty}\` · **Total:** \`${input.totalFormatted}\``,
     "",
     "### Itens no carrinho",
     itemLine,

@@ -167,8 +167,7 @@ function buildCartReviewPayload({
     : `• ${safeQty}x **${productName}**`;
 
   const detailLines = [
-    `**Itens:** \`${safeQty}\` · **Subtotal:** \`${subtotalFormatted || totalFormatted}\` · **Total:** \`${totalFormatted}\``,
-    `**Preço unitário:** \`${unitPriceFormatted}\` · **Pagamento:** \`${paymentMethod}\``,
+    `**Itens:** \`${safeQty}\` · **Total:** \`${totalFormatted}\``,
     "",
     "### Itens no carrinho",
     itemLine,
