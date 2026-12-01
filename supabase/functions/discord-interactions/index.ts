@@ -7,6 +7,12 @@ import {
   cleanDiscordChannelMessages,
   buildChannelCleanSummaryPayload,
 } from "../_shared/discord-channel-clean.ts";
+import {
+  DISCORD_IS_COMPONENTS_V2_FLAG,
+  buildCartReviewPayload,
+  buildPixPaymentPayload,
+  buildStatusCardPayload,
+} from "../_shared/v2-containers.ts";
 
 const DISCORD_API = "https://discord.com/api/v10";
 
@@ -1184,50 +1190,51 @@ serve(async (req: Request) => {
           headers: { Authorization: `Bot ${botToken}` },
         });
 
-        const reviewEmbed: any = {
-          author: { name: username || userId },
-          title: "ðŸ›’ RevisÃ£o do pedido",
-          description: [
-            product.auto_delivery ? "âš¡ Entrega automÃ¡tica apÃ³s a confirmaÃ§Ã£o do pagamento\n" : "",
-            product.description || "",
-          ].filter(Boolean).join("\n"),
-          color: 0xFF1493,
-          fields: [
-            { name: "Carrinho", value: `1x ${product.name}`, inline: false },
-            { name: "PreÃ§o", value: `R$ ${(product.price_cents / 100).toFixed(2).replace(".", ",")}`, inline: true },
-            { name: "Tipo", value: "Marketplace Global", inline: true },
-          ],
-          footer: { text: `Drika Hub â€¢ Pedido #${order.order_number}` },
-        };
-        if (product.banner_url) reviewEmbed.image = { url: product.banner_url };
-        if (product.icon_url) reviewEmbed.thumbnail = { url: product.icon_url };
-
+        const priceStr = `R$ ${(product.price_cents / 100).toFixed(2).replace(".", ",")}`;
         await fetch(`${DISCORD_API}/channels/${thread.id}/messages`, {
           method: "POST",
           headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            content: `<@${userId}>`,
-            embeds: [reviewEmbed],
-            components: [{
-              type: 1,
-              components: [
-                { type: 2, style: 3, label: "Ir para o pagamento", emoji: { name: "âœ…" }, custom_id: `checkout_pay:${order.id}` },
-                { type: 2, style: 4, label: "Cancelar", emoji: { name: "ðŸ—‘ï¸" }, custom_id: `checkout_cancel:${order.id}` },
-              ],
-            }],
-            allowed_mentions: { users: [userId] },
-          }),
+          body: JSON.stringify(
+            buildCartReviewPayload({
+              title: "Revisão do pedido",
+              subtitle: `<@${userId}> · Marketplace Global`,
+              productName: product.name,
+              quantity: 1,
+              unitPriceFormatted: priceStr,
+              totalFormatted: priceStr,
+              extraDescription: [
+                product.auto_delivery ? "⚡ Entrega automática após a confirmação do pagamento" : "",
+                product.description || "",
+              ].filter(Boolean).join("\n"),
+              imageUrl: product.banner_url || null,
+              thumbnailUrl: product.icon_url || null,
+              footer: `Drika Hub • Pedido #${order.order_number}`,
+              components: [{
+                type: 1,
+                components: [
+                  { type: 2, style: 3, label: "Ir para o pagamento", emoji: { name: "✅" }, custom_id: `checkout_pay:${order.id}` },
+                  { type: 2, style: 4, label: "Cancelar", emoji: { name: "🗑️" }, custom_id: `checkout_cancel:${order.id}` },
+                ],
+              }],
+              allowed_mentions: { users: [userId] },
+            })
+          ),
         });
 
         const threadLink = `https://discord.com/channels/${interaction.guild_id}/${thread.id}`;
-        await editFollowup(interaction, botToken, {
-          content: "Sua thread de checkout foi criada!",
-          embeds: [],
-          components: [{
-            type: 1,
-            components: [{ type: 2, style: 5, label: "Abrir checkout", url: threadLink }],
-          }],
-        });
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
+            title: "✅ Checkout criado!",
+            description: "Sua thread de checkout foi criada com sucesso.",
+            components: [{
+              type: 1,
+              components: [{ type: 2, style: 5, label: "Abrir checkout", url: threadLink }],
+            }],
+            ephemeral: true,
+          })
+        );
         return ok();
       }
 
@@ -1237,18 +1244,20 @@ serve(async (req: Request) => {
 
         // Defer with ephemeral (only the user sees it)
         await respondDeferred(interaction, botToken);
-        await editFollowup(interaction, botToken, {
-          embeds: [{
-            title: "â ‹ Criando carrinho...",
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
+            title: "⏳ Criando carrinho...",
             description: "Aguarde enquanto preparamos sua compra.",
-            color: 0x5865F2,
-          }]
-        });
+            ephemeral: true,
+          })
+        );
 
         const product = await resolveProductFromCustomId(supabase, productId, interaction.guild_id);
 
         if (!product) {
-          await editFollowup(interaction, botToken, tr("pt-BR", "product_not_found"));
+          await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Erro", description: tr("pt-BR", "product_not_found"), ephemeral: true }));
           return ok();
         }
 
@@ -1259,7 +1268,7 @@ serve(async (req: Request) => {
         });
 
         if (!product.active) {
-          await editFollowup(interaction, botToken, tr(Lproduct, "product_unavailable"));
+          await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Indisponível", description: tr(Lproduct, "product_unavailable"), ephemeral: true }));
           return ok();
         }
 
@@ -1275,7 +1284,7 @@ serve(async (req: Request) => {
           .eq("tenant_id", tenantId)
           .order("sort_order", { ascending: true });
 
-        // â”€â”€ Stock check: block purchase if stock is 0 â”€â”€
+        // ── Stock check: block purchase if stock is 0 ──
         const isInfiniteStock = Boolean(product.infinite_stock);
         if (!isInfiniteStock) {
           if (fields && fields.length > 0) {
@@ -1298,7 +1307,7 @@ serve(async (req: Request) => {
 
             const combinedStock = (totalFieldStock || 0) + (generalStock || 0);
             if (combinedStock <= 0) {
-              await editFollowup(interaction, botToken, tr(Lproduct, "product_out_of_stock"));
+              await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Sem estoque", description: tr(Lproduct, "product_out_of_stock"), ephemeral: true }));
               return ok();
             }
           } else {
@@ -1310,7 +1319,7 @@ serve(async (req: Request) => {
               .eq("delivered", false);
 
             if (productStock !== null && productStock <= 0) {
-              await editFollowup(interaction, botToken, tr(Lproduct, "product_out_of_stock"));
+              await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Sem estoque", description: tr(Lproduct, "product_out_of_stock"), ephemeral: true }));
               return ok();
             }
           }
@@ -1338,14 +1347,15 @@ serve(async (req: Request) => {
             : fields;
 
           if (availableFields.length === 0 && product.auto_delivery && !isInfiniteStock) {
-            await editFollowup(interaction, botToken, {
-              content: "",
-              embeds: [{
+            await editFollowup(
+              interaction,
+              botToken,
+              buildStatusCardPayload({
                 title: product.name,
-                description: "âŒ Produto esgotado no momento.",
-                color: 0xED4245,
-              }]
-            });
+                description: "❌ Produto esgotado no momento.",
+                ephemeral: true,
+              })
+            );
             return ok();
           }
 
@@ -1363,28 +1373,28 @@ serve(async (req: Request) => {
             };
           });
 
-
-          const embedColorVal = await resolveProductEmbedColor(product, tenantId);
           const autoDelivery = product.auto_delivery ? `${tr(Lproduct, "auto_delivery_inline")}\n\n` : "";
-          await editFollowup(interaction, botToken, {
-            content: "",
-            embeds: [{
+          await editFollowup(
+            interaction,
+            botToken,
+            buildStatusCardPayload({
               title: product.name,
-              description: `${autoDelivery}${product.description || ""}`,
-              color: embedColorVal,
-              image: product.banner_url ? { url: product.banner_url } : undefined,
-              thumbnail: product.icon_url ? { url: product.icon_url } : undefined,
-            }],
-            components: [{
-              type: 1,
+              subtitle: tr(Lproduct, "select_variation_placeholder"),
+              description: `${autoDelivery}${product.description || ""}`.trim() || undefined,
+              imageUrl: product.banner_url || null,
+              thumbnailUrl: product.icon_url || null,
               components: [{
-                type: 3, // String Select
-                custom_id: `select_variation:${productId}`,
-                placeholder: tr(Lproduct, "select_variation_placeholder"),
-                options: options.slice(0, 25),
+                type: 1,
+                components: [{
+                  type: 3, // String Select
+                  custom_id: `select_variation:${productId}`,
+                  placeholder: tr(Lproduct, "select_variation_placeholder"),
+                  options: options.slice(0, 25),
+                }],
               }],
-            }],
-          });
+              ephemeral: true,
+            })
+          );
           return ok();
         }
 
@@ -1393,16 +1403,13 @@ serve(async (req: Request) => {
         return ok();
       }
 
-      // â”€â”€â”€ SELECT VARIATION (from dropdown) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ─── SELECT VARIATION (from dropdown) ──────────────────
       if (customId.startsWith("select_variation:")) {
-        // console.log("SELECT_VARIATION handler entered, customId:", customId);
         const values = interaction.data?.values || [];
-        // console.log("Selected values:", JSON.stringify(values));
         if (values.length === 0) return ok();
 
         const selectedValue = values[0]; // format: buy_field:productId:fieldId
         const parts = selectedValue.split(":");
-        // console.log("Parsed parts:", JSON.stringify(parts));
         if (parts.length < 3) return ok();
 
         const productId = parts[1];
@@ -1410,16 +1417,21 @@ serve(async (req: Request) => {
 
         // Use deferred ephemeral reply (type 5) so processPurchase can send a NEW checkout message
         await respondDeferred(interaction, botToken);
-        await editFollowup(interaction, botToken, {
-          embeds: [{
-            title: "â ‹ Criando carrinho...",
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
+            title: "⏳ Criando carrinho...",
             description: "Aguarde enquanto preparamos sua compra.",
-            color: 0x5865F2,
-          }]
-        });
+            ephemeral: true,
+          })
+        );
 
         const product = await resolveProductFromCustomId(supabase, productId, interaction.guild_id);
-        if (!product) { await editFollowup(interaction, botToken, tr("pt-BR", "product_not_found")); return ok(); }
+        if (!product) {
+          await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Erro", description: tr("pt-BR", "product_not_found"), ephemeral: true }));
+          return ok();
+        }
         const Lproduct = await resolveOrderLang(supabase, {
           tenant_id: product.tenant_id,
           product_id: product.id,
@@ -1427,7 +1439,10 @@ serve(async (req: Request) => {
         });
 
         const { data: field } = await supabase.from("product_fields").select("*").eq("id", fieldId).single();
-        if (!field) { await editFollowup(interaction, botToken, tr(Lproduct, "variation_not_found")); return ok(); }
+        if (!field) {
+          await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Erro", description: tr(Lproduct, "variation_not_found"), ephemeral: true }));
+          return ok();
+        }
 
         // ── Stock check for this variation (respecting isolation & delivery_quantity) ──
         if (product.auto_delivery && !product.infinite_stock) {
@@ -1441,7 +1456,6 @@ serve(async (req: Request) => {
 
           let totalStock = fieldStock || 0;
           if (totalStock === 0) {
-            // Only fallback to general stock if this variation has NEVER had dedicated stock items
             const { count: fieldTotalEver } = await supabase
               .from("product_stock_items")
               .select("id", { count: "exact", head: true })
@@ -1461,7 +1475,7 @@ serve(async (req: Request) => {
           }
 
           if (totalStock < requiredPerUnit) {
-            await editFollowup(interaction, botToken, tr(Lproduct, "variation_out_of_stock"));
+            await editFollowup(interaction, botToken, buildStatusCardPayload({ title: "❌ Sem estoque", description: tr(Lproduct, "variation_out_of_stock"), ephemeral: true }));
             return ok();
           }
         }
@@ -1623,19 +1637,19 @@ serve(async (req: Request) => {
           });
         } catch (e) { console.error("DM notify error:", e); }
 
-        await editFollowup(interaction, botToken, {
-          embeds: [{
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
             title: tr(L, "order_approved_panel_title"),
             description: trf(L, "order_approved_panel_desc", { order_number: order.order_number, user_id: userId }),
-            color: 0x2B2D31,
-            fields: [
-              { name: `ðŸ“¦ ${tr(L, "product_label")}`, value: order.product_name, inline: true },
-              { name: `ðŸ’° ${tr(L, "value_label")}`, value: formatMoney(order.total_cents, order.currency), inline: true },
-              { name: `ðŸ‘¤ ${tr(L, "buyer_label")}`, value: `<@${order.discord_user_id}>`, inline: true },
+            detailLines: [
+              `**📦 ${tr(L, "product_label")}:** ${order.product_name}`,
+              `**💰 ${tr(L, "value_label")}:** \`${formatMoney(order.total_cents, order.currency)}\` · **👤 ${tr(L, "buyer_label")}:** <@${order.discord_user_id}>`,
             ],
-            timestamp: new Date().toISOString(),
-          }],
-        });
+            components: [],
+          })
+        );
 
         // Log: Pedido aprovado
         await sendStoreLog(supabase, botToken, order.tenant_id, {
@@ -1687,18 +1701,19 @@ serve(async (req: Request) => {
           });
         } catch (e) { console.error("DM notify error:", e); }
 
-        await editFollowup(interaction, botToken, {
-          embeds: [{
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
             title: tr(L, "order_rejected_panel_title"),
             description: trf(L, "order_rejected_panel_desc", { order_number: order.order_number, user_id: userId }),
-            color: 0x2B2D31,
-            fields: [
-              { name: `ðŸ“¦ ${tr(L, "product_label")}`, value: order.product_name, inline: true },
-              { name: `ðŸ‘¤ ${tr(L, "buyer_label")}`, value: `<@${order.discord_user_id}>`, inline: true },
+            detailLines: [
+              `**📦 ${tr(L, "product_label")}:** ${order.product_name}`,
+              `**👤 ${tr(L, "buyer_label")}:** <@${order.discord_user_id}>`,
             ],
-            timestamp: new Date().toISOString(),
-          }],
-        });
+            components: [],
+          })
+        );
 
         // Log: Pedido recusado
         await sendStoreLog(supabase, botToken, order.tenant_id, {
@@ -1741,15 +1756,15 @@ serve(async (req: Request) => {
           } catch (e) { console.error("[CANCEL_ORDER] failed to delete pix message:", e); }
         }
 
-        await editFollowup(interaction, botToken, {
-          embeds: [{
+        await editFollowup(
+          interaction,
+          botToken,
+          buildStatusCardPayload({
             title: tr(L, "purchase_canceled_title"),
             description: trf(L, "purchase_canceled_desc_archived", { order_number: order.order_number }),
-            color: 0x2B2D31,
-            timestamp: new Date().toISOString(),
-          }],
-          components: [],
-        });
+            components: [],
+          })
+        );
         return ok();
       }
 
@@ -1816,26 +1831,35 @@ serve(async (req: Request) => {
           return ok();
         }
 
-        // Send loading message with product color
-        const loadingColor = await resolveOrderEmbedColor(order) || 0x2B2D31;
-        await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-          method: "POST",
-          headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            embeds: [{ description: tr(L, "generating_qr"), color: loadingColor }],
-          }),
-        });
+        // Send loading message as rounded Components V2 Container and pass its message ID for in-place edit
+        let loadingMsgId: string | null = null;
+        try {
+          const loadingRes = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
+            method: "POST",
+            headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(
+              buildStatusCardPayload({
+                title: "⏳ Gerando pagamento...",
+                description: tr(L, "generating_qr"),
+              })
+            ),
+          });
+          if (loadingRes.ok) {
+            const loadingJson = await loadingRes.json().catch(() => null);
+            loadingMsgId = loadingJson?.id || null;
+          }
+        } catch {}
 
         // Generate PIX (global orders use central gateway from landing_config)
         if (order.is_global) {
-          await generateGlobalPixInThread(supabase, botToken, order, channelId, userId);
+          await generateGlobalPixInThread(supabase, botToken, order, channelId, userId, loadingMsgId);
         } else {
-          await generatePixInThread(supabase, botToken, order, channelId, userId);
+          await generatePixInThread(supabase, botToken, order, channelId, userId, loadingMsgId);
         }
         return ok();
       }
 
-      // â”€â”€â”€ CHECKOUT: CANCEL ORDER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ─── CHECKOUT: CANCEL ORDER ────────────────────────────
       if (customId.startsWith("checkout_cancel:")) {
         const orderId = customId.replace("checkout_cancel:", "");
         await respondDeferredUpdate(interaction, botToken);
@@ -1850,7 +1874,7 @@ serve(async (req: Request) => {
 
         // Send cancel message then archive thread
         const channelId = interaction.channel_id;
-        // Delete the PIX QR Code message (if any) before posting the cancel embed
+        // Delete the PIX QR Code message (if any) before posting the cancel card
         if (order.pix_message_id) {
           try {
             await fetch(`${DISCORD_API}/channels/${channelId}/messages/${order.pix_message_id}`, {
@@ -1859,13 +1883,15 @@ serve(async (req: Request) => {
             });
           } catch (e) { console.error("[CHECKOUT_CANCEL] failed to delete pix message:", e); }
         }
-        const cancelColor = await resolveOrderEmbedColor(order) || 0x2B2D31;
         await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
           method: "POST",
           headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            embeds: [{ title: tr(L, "purchase_canceled_title"), description: trf(L, "purchase_canceled_desc_archived", { order_number: order.order_number }), color: cancelColor }],
-          }),
+          body: JSON.stringify(
+            buildStatusCardPayload({
+              title: tr(L, "purchase_canceled_title"),
+              description: trf(L, "purchase_canceled_desc_archived", { order_number: order.order_number }),
+            })
+          ),
         });
 
         // Archive and lock thread after a short delay
@@ -3200,18 +3226,16 @@ serve(async (req: Request) => {
           }).catch(() => {});
         }
 
-        const couponColor = 0x57F287;
         // Send updated review in the thread
         await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
           method: "POST",
           headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            embeds: [{
+          body: JSON.stringify(
+            buildStatusCardPayload({
               title: tr(L, "coupon_applied_title"),
               description: trf(L, "coupon_applied_desc", { coupon: couponCode, old_total: formatMoney(oldTotal, order.currency), new_total: formatMoney(newTotal, order.currency), discount: formatMoney(discount, order.currency) }),
-              color: couponColor,
-            }],
-          }),
+            })
+          ),
         });
 
         await editFollowup(interaction, botToken, tr(L, "coupon_applied_response"));
@@ -3315,17 +3339,15 @@ serve(async (req: Request) => {
             headers: { Authorization: `Bot ${botToken}` },
           }).catch(() => {});
         }
-        const qtyColor = 0x2B2D31;
         await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
           method: "POST",
           headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            embeds: [{
+          body: JSON.stringify(
+            buildStatusCardPayload({
               title: tr(L, "quantity_updated_title"),
               description: trf(L, "quantity_updated_desc", { quantity: qty, total: formatMoney(newTotal, order.currency) }),
-              color: qtyColor,
-            }],
-          }),
+            })
+          ),
         });
 
         await editFollowup(interaction, botToken, trf(L, "quantity_updated_response", { quantity: qty }));
@@ -3611,7 +3633,15 @@ async function processPurchase(
       });
     } catch (e) { console.error("Free delivery error:", e); }
 
-    await editFollowup(interaction, botToken, trf(Lreview, "free_order_delivered", { order_number: order.order_number, product: orderName }));
+    await editFollowup(
+      interaction,
+      botToken,
+      buildStatusCardPayload({
+        title: "✅ Pedido entregue gratuitamente!",
+        description: trf(Lreview, "free_order_delivered", { order_number: order.order_number, product: orderName }),
+        ephemeral: true,
+      })
+    );
     return;
   }
 
@@ -3631,7 +3661,15 @@ async function processPurchase(
   if (!createThreadRes.ok) {
     const errText = await createThreadRes.text();
     console.error("Failed to create checkout thread:", errText);
-    await editFollowup(interaction, botToken, tr(Lreview, "checkout_thread_error"));
+    await editFollowup(
+      interaction,
+      botToken,
+      buildStatusCardPayload({
+        title: "❌ Erro",
+        description: tr(Lreview, "checkout_thread_error"),
+        ephemeral: true,
+      })
+    );
     return;
   }
 
@@ -3660,13 +3698,8 @@ async function processPurchase(
     .single();
 
   const storeName = storeConfigForCheckout?.store_title || tenantInfo?.name || tr(Lreview, "store_default");
-  const storeLogo = storeConfigForCheckout?.store_logo_url || tenantInfo?.logo_url;
-  const productEmbedConfig = parseProductEmbedConfig(product.embed_config);
-  const resolvedEmbedHex = resolveHexColor(productEmbedConfig.color, resolveHexColor(storeConfigForCheckout?.embed_color || "#5865F2"));
-  const reviewEmbedColor = parseInt(resolvedEmbedHex.replace("#", ""), 16);
-
   // Get stock count
-  let stockCount = "âˆž";
+  let stockCount = "∞";
   if (!product.infinite_stock) {
     if (fieldId) {
       const { count } = await supabase
@@ -3707,81 +3740,74 @@ async function processPurchase(
     date: checkoutDate,
     time: checkoutTime,
     username,
-  }) || `${storeName} â€¢ ${checkoutDate} ${checkoutTime}`;
+  }) || `${storeName} • ${checkoutDate} ${checkoutTime}`;
 
-  // Send order review embed with buttons
-  const reviewEmbed: any = {
-    author: { name: username || userId, icon_url: `https://cdn.discordapp.com/embed/avatars/${(parseInt(userId) >> 22) % 6}.png` },
-    title: tr(Lreview, "review_title"),
-    description: descLines.join("\n\n") || undefined,
-    color: reviewEmbedColor,
-    fields: [
-      { name: tr(Lreview, "price_label"), value: formatMoney(priceCents, orderCurrency), inline: true },
-      { name: tr(Lreview, "stock_label_emoji"), value: stockCount, inline: true },
-    ],
-    footer: {
-      text: reviewFooterText,
-      icon_url: storeLogo || undefined,
-    },
-  };
-
-  // Always show cart field
-  reviewEmbed.fields.unshift({ name: tr(Lreview, "cart_label"), value: `1x ${orderName}`, inline: false });
-
-  if (product.banner_url) reviewEmbed.image = { url: product.banner_url };
-  if (product.icon_url) reviewEmbed.thumbnail = { url: product.icon_url };
-
+  // Send order review as rounded Components V2 Container with buttons below
   await fetch(`${DISCORD_API}/channels/${checkoutThread.id}/messages`, {
     method: "POST",
     headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      embeds: [reviewEmbed],
-      components: [
-        {
-          type: 1,
-          components: [
-            { type: 2, style: 3, label: tr(Lreview, "go_to_payment"), emoji: { name: "âœ…" }, custom_id: `checkout_pay:${order.id}` },
-            { type: 2, style: 2, label: tr(Lreview, "edit_quantity"), emoji: { name: "âœï¸" }, custom_id: `checkout_quantity:${order.id}` },
-            { type: 2, style: 1, label: tr(Lreview, "confirm_manual"), emoji: { name: "ðŸ› ï¸" }, custom_id: `approve_order:${order.id}` },
-          ],
-        },
-        {
-          type: 1,
-          components: [
-            { type: 2, style: 2, label: tr(Lreview, "use_coupon"), emoji: { name: "ðŸ·ï¸" }, custom_id: `checkout_coupon:${order.id}` },
-            { type: 2, style: 4, label: tr(Lreview, "cancel"), emoji: { name: "ðŸ—‘ï¸" }, custom_id: `checkout_cancel:${order.id}` },
-          ],
-        },
-      ],
-      allowed_mentions: { parse: [] },
-    }),
+    body: JSON.stringify(
+      buildCartReviewPayload({
+        title: tr(Lreview, "review_title"),
+        subtitle: `<@${userId}>`,
+        productName: product.name,
+        fieldName: fieldName || null,
+        quantity: 1,
+        unitPriceFormatted: formatMoney(priceCents, orderCurrency),
+        totalFormatted: formatMoney(priceCents, orderCurrency),
+        extraDescription: descLines.join("\n\n") || null,
+        stockCount,
+        imageUrl: product.banner_url || null,
+        thumbnailUrl: product.icon_url || null,
+        footer: reviewFooterText,
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 3, label: tr(Lreview, "go_to_payment"), emoji: { name: "✅" }, custom_id: `checkout_pay:${order.id}` },
+              { type: 2, style: 2, label: tr(Lreview, "edit_quantity"), emoji: { name: "✏️" }, custom_id: `checkout_quantity:${order.id}` },
+              { type: 2, style: 1, label: tr(Lreview, "confirm_manual"), emoji: { name: "🛠️" }, custom_id: `approve_order:${order.id}` },
+            ],
+          },
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 2, label: tr(Lreview, "use_coupon"), emoji: { name: "🏷️" }, custom_id: `checkout_coupon:${order.id}` },
+              { type: 2, style: 4, label: tr(Lreview, "cancel"), emoji: { name: "🗑️" }, custom_id: `checkout_cancel:${order.id}` },
+            ],
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      })
+    ),
   });
 
   // Tell the user to go to the thread with a link button
   const guildIdForLink = interaction.guild_id;
   const threadLink = `https://discord.com/channels/${guildIdForLink}/${checkoutThread.id}`;
-  const embedColorVal = await resolveProductEmbedColor(product, tenantId);
-  await editFollowup(interaction, botToken, {
-    embeds: [{
-      title: `ðŸ›’ ${tr(Lreview, "cart_opened_log_title") || "Carrinho Criado!"}`,
-      description: `${tr(Lreview, "cart_created") || "Seu carrinho foi criado com sucesso!"}\n\nðŸ‘‰ **Acesse:** <#${checkoutThread.id}>`,
-      color: embedColorVal,
-      image: product.banner_url ? { url: product.banner_url } : undefined,
-    }],
-    components: [
-      {
-        type: 1,
-        components: [
-          {
-            type: 2,
-            style: 5, // Link button
-            label: tr(Lreview, "go_to_cart"),
-            url: threadLink,
-          },
-        ],
-      },
-    ],
-  });
+  await editFollowup(
+    interaction,
+    botToken,
+    buildStatusCardPayload({
+      title: `🛒 ${tr(Lreview, "cart_opened_log_title") || "Carrinho Criado!"}`,
+      description: `${tr(Lreview, "cart_created") || "Seu carrinho foi criado com sucesso!"}\n\n👉 **Acesse:** <#${checkoutThread.id}>`,
+      imageUrl: product.banner_url || null,
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: 5, // Link button
+              label: tr(Lreview, "go_to_cart"),
+              url: threadLink,
+            },
+          ],
+        },
+      ],
+      ephemeral: true,
+    })
+  );
 
   await sendStoreLog(supabase, botToken, tenantId, {
     title: tr(Lreview, "cart_opened_log_title"),
@@ -3835,12 +3861,34 @@ async function respondDeferredUpdate(interaction: any, botToken: string) {
 }
 
 // â”€â”€â”€ Generate PIX and send in checkout thread â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+async function sendOrEditThreadMessage(
+  botToken: string,
+  channelId: string,
+  loadingMsgId: string | null | undefined,
+  payload: Record<string, unknown>
+) {
+  if (loadingMsgId) {
+    const patchRes = await fetch(`${DISCORD_API}/channels/${channelId}/messages/${loadingMsgId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, content: null, embeds: [] }),
+    });
+    if (patchRes.ok) return patchRes;
+  }
+  return fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 async function generatePixInThread(
   supabase: any,
   botToken: string,
   order: any,
   channelId: string,
-  userId: string
+  userId: string,
+  loadingMsgId: string | null = null
 ) {
   const tenantId = order.tenant_id;
   const priceCents = order.total_cents;
@@ -3961,17 +4009,15 @@ async function generatePixInThread(
   let paymentId = "";
 
   if (orderCurrency !== "BRL" && activeProvider?.provider_key !== "stripe") {
-    await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        embeds: [{
-          title: tr(L, "gateway_incompatible"),
-          description: trf(L, "stripe_only_error", { amount: formatMoney(priceCents, orderCurrency) }),
-          color: 0xED4245,
-        }],
-      }),
-    });
+    await sendOrEditThreadMessage(
+      botToken,
+      channelId,
+      loadingMsgId,
+      buildStatusCardPayload({
+        title: tr(L, "gateway_incompatible"),
+        description: trf(L, "stripe_only_error", { amount: formatMoney(priceCents, orderCurrency) }),
+      })
+    );
     return;
   }
 
@@ -3992,32 +4038,28 @@ async function generatePixInThread(
       const stripeCurrency = normalizeCurrency(stripeData.currency || orderCurrency);
       paymentId = stripeData.session_id || externalRef;
 
-      const stripeEmbed = {
-        author: { name: order.discord_username || userId },
-        title: tr(L, "stripe_payment_title"),
-        description: [
-          `**${tr(L, "product_label")}:** \`${orderName}\``,
-          `**${tr(L, "value_label")}:** \`${formatMoney(priceCents, stripeCurrency)}\``,
-          "",
-          tr(L, "stripe_secure_notice"),
-          tr(L, "stripe_payment_instruction"),
-          "",
-          tr(L, "stripe_auto_confirm_notice"),
-        ].join("\n"),
-        color: 0x2B2D31,
-      };
-
-      await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [stripeEmbed],
+      await sendOrEditThreadMessage(
+        botToken,
+        channelId,
+        loadingMsgId,
+        buildStatusCardPayload({
+          title: tr(L, "stripe_payment_title"),
+          subtitle: `${order.discord_username || userId}`,
+          detailLines: [
+            `**${tr(L, "product_label")}:** \`${orderName}\``,
+            `**${tr(L, "value_label")}:** \`${formatMoney(priceCents, stripeCurrency)}\``,
+            "",
+            tr(L, "stripe_secure_notice"),
+            tr(L, "stripe_payment_instruction"),
+            "",
+            tr(L, "stripe_auto_confirm_notice"),
+          ],
           components: [{ type: 1, components: [
             { type: 2, style: 5, label: tr(L, "pay_with_card"), url: checkoutUrl },
             { type: 2, style: 4, label: tr(L, "cancel"), custom_id: `checkout_cancel:${order.id}` },
           ] }],
-        }),
-      });
+        })
+      );
 
       await sendStoreLog(supabase, botToken, order.tenant_id, {
         title: tr(L, "order_requested_log_title"),
@@ -4068,28 +4110,30 @@ async function generatePixInThread(
 
     // If Split mode is active, never allow static PIX
     if (isSplitActive) {
-      await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [{
-            title: "âŒ Gateway Central IndisponÃ­vel",
-            description: "O modo Split da plataforma estÃ¡ ativo, mas o gateway central nÃ£o pÃ´de gerar o PIX. Contate o suporte.",
-            color: 0xED4245,
-          }],
-        }),
-      });
+      await sendOrEditThreadMessage(
+        botToken,
+        channelId,
+        loadingMsgId,
+        buildStatusCardPayload({
+          title: "❌ Gateway Central Indisponível",
+          description: "O modo Split da plataforma está ativo, mas o gateway central não pôde gerar o PIX. Contate o suporte.",
+        })
+      );
       return;
     }
 
     // Static PIX fallback (only when split mode is INACTIVE)
     const { data: tenant } = await supabase.from("tenants").select("name, pix_key, pix_key_type").eq("id", tenantId).single();
     if (!tenant?.pix_key) {
-      await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ embeds: [{ title: "âŒ Error", description: tr(L, "no_payment_method"), color: 0xED4245 }] }),
-      });
+      await sendOrEditThreadMessage(
+        botToken,
+        channelId,
+        loadingMsgId,
+        buildStatusCardPayload({
+          title: "❌ Erro",
+          description: tr(L, "no_payment_method"),
+        })
+      );
       return;
     }
     brcode = generateStaticBRCode(tenant.pix_key, tenant.name || tr(L, "store_default"), amountBRL, `PED${order.order_number}`);
@@ -4142,16 +4186,6 @@ async function generatePixInThread(
   const storeName = scBrand?.store_title || tInfo?.name || tr(L, "store_default");
   const storeLogo = scBrand?.store_logo_url || tInfo?.logo_url;
   const timeoutMin = scBrand?.payment_timeout_minutes || 30;
-  // Resolve product-specific color for PIX embed
-  let embedColor = scBrand?.embed_color ? parseInt(scBrand.embed_color.replace("#", ""), 16) : 0x2B2D31;
-  if (order.product_id) {
-    const { data: pixProduct } = await supabase.from("products").select("embed_config").eq("id", order.product_id).single();
-    if (pixProduct) {
-      const pixEmbedConfig = parseProductEmbedConfig(pixProduct.embed_config);
-      const pixHex = resolveHexColor(pixEmbedConfig.color, resolveHexColor(scBrand?.embed_color || "#5865F2"));
-      embedColor = parseInt(pixHex.replace("#", ""), 16);
-    }
-  }
 
   const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(brcode)}`;
 
@@ -4165,44 +4199,33 @@ async function generatePixInThread(
     date: paymentDate,
     time: paymentTime,
     username: order.discord_username || userId,
-  }) || `${storeName} â€“ ${trf(L, "payment_expires_in", { minutes: timeoutMin })}.\nâ€¢ ${tr(L, "today_at")} ${paymentTime}`;
+  }) || `${storeName} – ${trf(L, "payment_expires_in", { minutes: timeoutMin })}.\n• ${tr(L, "today_at")} ${paymentTime}`;
 
-  // Send PIX embed in the thread
-  const pixEmbed: any = {
-    author: { name: order.discord_username || userId },
-    title: tr(L, "pix_created_title"),
-    description: [
-      tr(L, "secure_environment_title"),
-      `${tr(L, "secure_environment_desc")}\n`,
-      tr(L, "instant_payment_title"),
-      `${tr(L, "instant_payment_desc")}\n`,
-      `**${tr(L, "pix_copy_code_label")}**`,
-      `\`\`\`\n${brcode}\n\`\`\``,
-    ].join("\n"),
-    color: embedColor,
-    image: { url: qrImageUrl },
-    footer: {
-      text: pixFooterText,
-      icon_url: storeLogo || undefined,
-    },
-  };
-
-  if (storeLogo) pixEmbed.thumbnail = { url: storeLogo };
-
-  const pixMsgRes = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      embeds: [pixEmbed],
+  // Send PIX rounded Components V2 card in the thread
+  const pixMsgRes = await sendOrEditThreadMessage(
+    botToken,
+    channelId,
+    loadingMsgId,
+    buildPixPaymentPayload({
+      title: tr(L, "pix_created_title"),
+      statusText: tr(L, "secure_environment_title"),
+      productName: order.product_name,
+      quantity: Math.max(1, Number(order.quantity ?? 1)),
+      totalFormatted: formatMoney(priceCents, orderCurrency),
+      summaryText: `${tr(L, "secure_environment_desc")}\n${tr(L, "instant_payment_title")} — ${tr(L, "instant_payment_desc")}`,
+      copyHint: `💠 **${tr(L, "pix_copy_code_label")}:** clique no botão abaixo para copiar.`,
+      qrImageUrl,
+      thumbnailUrl: storeLogo || null,
+      footer: pixFooterText,
       components: [{
         type: 1,
         components: [
-          { type: 2, style: 2, label: tr(L, "pix_copy_code_label"), emoji: { name: "ðŸ“‹" }, custom_id: `copy_pix:${order.id}` },
+          { type: 2, style: 2, label: tr(L, "pix_copy_code_label"), emoji: { name: "📋" }, custom_id: `copy_pix:${order.id}` },
           { type: 2, style: 4, label: tr(L, "cancel"), custom_id: `checkout_cancel:${order.id}` },
         ],
       }],
-    }),
-  });
+    })
+  );
 
   // Save the PIX message id so we can delete it once the payment is resolved
   try {
@@ -4236,6 +4259,7 @@ async function generateGlobalPixInThread(
   order: any,
   channelId: string,
   userId: string,
+  loadingMsgId: string | null = null,
 ) {
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -4247,42 +4271,41 @@ async function generateGlobalPixInThread(
     });
     const data = await res.json();
     if (!res.ok || data.error) {
-      await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ embeds: [{ title: "âŒ Erro ao gerar PIX", description: data?.error || "Tente novamente em instantes.", color: 0xED4245 }] }),
-      });
+      await sendOrEditThreadMessage(
+        botToken,
+        channelId,
+        loadingMsgId,
+        buildStatusCardPayload({
+          title: "❌ Erro ao gerar PIX",
+          description: data?.error || "Tente novamente em instantes.",
+        })
+      );
       return;
     }
     const brcode: string = data.brcode;
     const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(brcode)}`;
-    const pixEmbed: any = {
-      author: { name: order.discord_username || userId },
-      title: "ðŸ’¸ PIX gerado â€” Marketplace Global",
-      description: [
-        "ðŸ”’ Ambiente seguro. Pagamento confirmado automaticamente apÃ³s compensaÃ§Ã£o.",
-        "",
-        "**CÃ³digo PIX (copia e cola):**",
-        `\`\`\`\n${brcode}\n\`\`\``,
-      ].join("\n"),
-      color: 0xFF1493,
-      image: { url: qrImageUrl },
-      footer: { text: `Drika Hub â€¢ Pedido #${order.order_number} â€¢ Gateway: ${data.provider}` },
-    };
-    const pixMsgRes = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        embeds: [pixEmbed],
+    const pixMsgRes = await sendOrEditThreadMessage(
+      botToken,
+      channelId,
+      loadingMsgId,
+      buildPixPaymentPayload({
+        title: "💸 PIX gerado — Marketplace Global",
+        statusText: "Ambiente seguro. Pagamento confirmado automaticamente após compensação.",
+        productName: order.product_name,
+        quantity: Math.max(1, Number(order.quantity ?? 1)),
+        totalFormatted: formatMoney(order.total_cents, order.currency),
+        copyHint: "💠 **Código PIX (copia e cola):** clique no botão abaixo para copiar.",
+        qrImageUrl,
+        footer: `Drika Hub • Pedido #${order.order_number} • Gateway: ${data.provider}`,
         components: [{
           type: 1,
           components: [
-            { type: 2, style: 2, label: "Copiar cÃ³digo", emoji: { name: "ðŸ“‹" }, custom_id: `copy_pix:${order.id}` },
+            { type: 2, style: 2, label: "Copiar código", emoji: { name: "📋" }, custom_id: `copy_pix:${order.id}` },
             { type: 2, style: 4, label: "Cancelar", custom_id: `checkout_cancel:${order.id}` },
           ],
         }],
-      }),
-    });
+      })
+    );
     try {
       if (pixMsgRes.ok) {
         const j = await pixMsgRes.json().catch(() => null);
@@ -4293,48 +4316,28 @@ async function generateGlobalPixInThread(
       await fetch(`${DISCORD_API}/channels/${channelId}`, {
         method: "PATCH",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: `ðŸŒ â€¢ ${order.discord_username || userId} â€¢ ${order.order_number}` }),
+        body: JSON.stringify({ name: `🌐 • ${order.discord_username || userId} • ${order.order_number}` }),
       });
     } catch {}
   } catch (e: any) {
     console.error("[generateGlobalPixInThread]", e?.message || e);
-    await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ embeds: [{ title: "âŒ Erro inesperado", description: String(e?.message || e), color: 0xED4245 }] }),
-    });
+    await sendOrEditThreadMessage(
+      botToken,
+      channelId,
+      loadingMsgId,
+      buildStatusCardPayload({
+        title: "❌ Erro inesperado",
+        description: String(e?.message || e),
+      })
+    );
   }
-}
-
-// â”€â”€â”€ Send "Pedido solicitado" log when PIX is generated â”€â”€â”€â”€â”€
-async function sendPixGeneratedLog(
-  supabase: any,
-  botToken: string,
-  order: any,
-  providerKey: string,
-) {
-  const L = await resolveOrderLang(supabase, order);
-  const provLabel = providerKey === "pushinpay" ? "Pix â€“ PushinPay"
-    : providerKey === "efi" ? "Pix â€“ Efi Bank"
-    : providerKey === "mercadopago" ? "Pix â€“ Mercado Pago"
-    : providerKey === "misticpay" ? "Pix â€“ Mistic Pay"
-    : providerKey === "static_pix" ? tr(L, "static_pix_label")
-    : `Pix â€“ ${providerKey}`;
-
-  await sendStoreLog(supabase, botToken, order.tenant_id, {
-    title: tr(L, "order_requested_log_title"),
-    description: trf(L, "order_requested_log_desc", { user_id: order.discord_user_id }),
-    fields: [
-      { name: `**${tr(L, "details_label")}**`, value: `\`1x ${order.product_name} | ${formatMoney(order.total_cents, order.currency)}\``, inline: false },
-      { name: `**${tr(L, "order_id_label")}**`, value: `\`${order.id}\``, inline: false },
-      { name: `**${tr(L, "payment_method_label")}**`, value: `\`ðŸ’Ž ${provLabel}\``, inline: false },
-    ],
-  });
 }
 
 // Immediate ephemeral response
 function respondImmediate(interaction: any, content: string | Record<string, any>) {
-  const data = typeof content === "string" ? { content, flags: 64 } : { ...content, flags: 64 };
+  const data = typeof content === "string"
+    ? { content, flags: 64 }
+    : { ...content, flags: Number(content.flags || 0) | 64 };
   return new Response(JSON.stringify({ type: 4, data }), {
     headers: { "Content-Type": "application/json" },
   });
@@ -4342,19 +4345,43 @@ function respondImmediate(interaction: any, content: string | Record<string, any
 
 // Edit the deferred followup
 async function editFollowup(interaction: any, botToken: string, content: string | Record<string, any>) {
-  const payload = typeof content === "string" ? { content, components: [] } : { ...content, components: content.components || [] };
-  const url = `${DISCORD_API}/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`;
-  // console.log("editFollowup URL:", url);
+  const rawPayload = typeof content === "string"
+    ? { content, components: [] }
+    : { ...content, components: content.components || [] };
+  const isV2 = (Number((rawPayload as any).flags || 0) & DISCORD_IS_COMPONENTS_V2_FLAG) !== 0;
+  const payload = isV2
+    ? { ...rawPayload, content: null, embeds: [] }
+    : rawPayload;
+
+  const url = `${DISCORD_API}/webhooks/${interaction.application_id}/${interaction.token}/messages/@original${isV2 ? "?with_components=true" : ""}`;
   const res = await fetch(url, {
     method: "PATCH",
     headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+
+  if (!res.ok && typeof content === "string") {
+    // Fallback if @original already had IS_COMPONENTS_V2 flag locked
+    const v2Url = `${DISCORD_API}/webhooks/${interaction.application_id}/${interaction.token}/messages/@original?with_components=true`;
+    const fallbackPayload = {
+      ...buildStatusCardPayload({ description: content, ephemeral: true }),
+      content: null,
+      embeds: [],
+    };
+    const retryRes = await fetch(v2Url, {
+      method: "PATCH",
+      headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(fallbackPayload),
+    });
+    if (!retryRes.ok) {
+      console.error("editFollowup V2 fallback FAILED:", retryRes.status, await retryRes.text().catch(() => ""));
+    }
+    return;
+  }
+
   const resText = await res.text();
   if (!res.ok) {
     console.error("editFollowup FAILED:", res.status, resText);
-  } else {
-    // console.log("editFollowup OK:", res.status);
   }
 }
 

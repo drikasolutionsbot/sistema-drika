@@ -1,15 +1,26 @@
 const {
-  EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle,
   ChannelType, PermissionFlagsBits, ModalBuilder, TextInputBuilder,
   TextInputStyle, StringSelectMenuBuilder, AttachmentBuilder
 } = require("discord.js");
 const {
-  getProducts, getProductById, getProductFields, countStock, getAvailableStock,
-  createOrder, getOrder, updateOrderStatus, deliverStockItems,
+  getProducts, getProductById, getProductFields, countStock,
+  createOrder, getOrder, updateOrderStatus,
   getStoreConfig, getCoupon, incrementCouponUsage,
   getActivePaymentProvider, isSplitWalletActive, triggerAutomation, deliverOrder, supabase, applyCdn
 } = require("../supabase");
-const { sendWithIdentity, editWithIdentity } = require("./webhookSender");
+const {
+  sendWithIdentity,
+  editWithIdentity,
+  sendInteractionV2,
+  sendDmV2,
+  sendV2ViaChannel,
+} = require("./webhookSender");
+const {
+  buildCartReviewPayload,
+  buildPixPaymentPayload,
+  buildStatusCardPayload,
+} = require("./v2Containers");
 const QRCode = require("qrcode");
 
 const formatBRL = (cents) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
@@ -18,15 +29,16 @@ const formatDateTime = (dateObj = new Date()) => ({
   time: dateObj.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }),
 });
 // ── Helper ──
-function outOfStockPayload(productId, tenantId, fieldId = null) {
+function outOfStockPayload(productId, _tenantId, fieldId = null) {
   // We cannot put tenantId in customId because it exceeds 100 characters max limit (UUIDs are 36 chars each).
   // Tenant is resolved in interaction.js from guild_id anyway.
-  const customId = fieldId 
-    ? `notify_restock:${productId}:${fieldId}` 
+  const customId = fieldId
+    ? `notify_restock:${productId}:${fieldId}`
     : `notify_restock:${productId}`;
-    
-  return {
-    content: "❌ | Este produto está sem estoque. Aguarde um reabastecimento!",
+
+  return buildStatusCardPayload({
+    title: "❌ Produto sem estoque",
+    description: "Este produto está sem estoque no momento. Clique abaixo para ser avisado quando houver reposição!",
     components: [
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -35,8 +47,9 @@ function outOfStockPayload(productId, tenantId, fieldId = null) {
           .setEmoji("1521185744302112789")
           .setStyle(ButtonStyle.Secondary)
       )
-    ]
-  };
+    ],
+    ephemeral: true,
+  });
 }
 
 // ── Log helper ──
@@ -185,12 +198,6 @@ function applyFooterTemplate(template, context = {}) {
     .replace(/\{user\}/gi, context.username || "");
 }
 
-function resolveHexColor(value, fallback = "#5865F2") {
-  const raw = typeof value === "string" ? value.trim() : "";
-  const normalized = raw ? (raw.startsWith("#") ? raw : `#${raw}`) : fallback;
-  return /^#[0-9a-fA-F]{6}$/.test(normalized) ? normalized : fallback;
-}
-
 function getProductEmbedConfig(product) {
   const rawConfig = product?.embed_config;
   if (!rawConfig) return {};
@@ -203,22 +210,6 @@ function getProductEmbedConfig(product) {
     }
   }
   return typeof rawConfig === "object" ? rawConfig : {};
-}
-
-// Resolve embed color for a product: product color > store color > fallback
-function resolveProductColor(product, storeConfig) {
-  const embedConfig = getProductEmbedConfig(product);
-  const hex = resolveHexColor(embedConfig.color, resolveHexColor(storeConfig?.embed_color || "#5865F2"));
-  return parseInt(hex.replace("#", ""), 16);
-}
-
-// Resolve embed color from an order (fetches product if available)
-async function resolveOrderColor(order, storeConfig) {
-  if (order?.product_id) {
-    const { data: product } = await supabase.from("products").select("embed_config").eq("id", order.product_id).single();
-    if (product) return resolveProductColor(product, storeConfig);
-  }
-  return parseInt(resolveHexColor(storeConfig?.embed_color || "#5865F2").replace("#", ""), 16);
 }
 
 function resolveCheckoutFooter(storeConfig, product, stockCount, context) {
@@ -310,7 +301,16 @@ async function generatePushinPayPix(apiKey, amountCents, webhook) {
 
 // ── Start Checkout (from buy_product button) ──
 async function startCheckout(interaction, tenant, productId) {
-  await interaction.reply({ content: "⏳ Aguarde, criando carrinho...", ephemeral: true });
+  await sendInteractionV2(
+    interaction,
+    "reply",
+    buildStatusCardPayload({
+      title: "⏳ Criando carrinho...",
+      description: "Aguarde enquanto preparamos o seu atendimento.",
+      ephemeral: true,
+    }),
+    { ephemeral: true }
+  );
 
   console.log(`[CHECKOUT] startCheckout productId=${productId} tenantId=${tenant.id}`);
 
@@ -337,10 +337,22 @@ async function startCheckout(interaction, tenant, productId) {
 
   if (!product) {
     console.error(`[CHECKOUT] Product not found for rawId=${productId} tenantId=${tenant.id}`);
-    return interaction.editReply({ content: "❌ Produto não encontrado." });
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({ title: "❌ Produto não encontrado", description: "Não foi possível localizar este produto.", ephemeral: true }),
+      { ephemeral: true }
+    );
   }
 
-  if (!product.active) return interaction.editReply({ content: "❌ Este produto está indisponível." });
+  if (!product.active) {
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({ title: "❌ Produto indisponível", description: "Este produto está desativado no momento.", ephemeral: true }),
+      { ephemeral: true }
+    );
+  }
 
   const fields = await getProductFields(product.id, tenant.id);
 
@@ -358,23 +370,17 @@ async function startCheckout(interaction, tenant, productId) {
         totalStock += (sc || 0);
       }
       if (totalStock <= 0) {
-        return interaction.editReply(outOfStockPayload(product.id, tenant.id));
+        return sendInteractionV2(interaction, "editReply", outOfStockPayload(product.id, tenant.id), { ephemeral: true });
       }
     } else {
       const sc = await countStock(product.id, tenant.id);
       if (sc !== null && sc <= 0) {
-        return interaction.editReply(outOfStockPayload(product.id, tenant.id));
+        return sendInteractionV2(interaction, "editReply", outOfStockPayload(product.id, tenant.id), { ephemeral: true });
       }
     }
   }
 
   if (fields.length > 0) {
-    // Show variation selector
-    const storeConfig = await getStoreConfig(tenant.id);
-    const productEmbedCfg = getProductEmbedConfig(product);
-    const resolvedHex = resolveHexColor(productEmbedCfg.color, resolveHexColor(storeConfig?.embed_color || "#5865F2"));
-    const embedColor = parseInt(resolvedHex.replace("#", ""), 16);
-
     // Get stock counts per field
     const stockMap = {};
     for (const f of fields) {
@@ -388,18 +394,24 @@ async function startCheckout(interaction, tenant, productId) {
     }));
 
     const autoDelivery = product.auto_delivery ? "⚡ **Entrega Automática!**\n\n" : "";
-    const embed = new EmbedBuilder()
-      .setTitle(product.name)
-      .setDescription(`${autoDelivery}${product.description || ""}`)
-      .setColor(embedColor);
-    if (product.banner_url) embed.setImage(applyCdn(product.banner_url));
-    if (product.icon_url) embed.setThumbnail(applyCdn(product.icon_url));
-
     const row = new ActionRowBuilder().addComponents(
       new StringSelectMenuBuilder().setCustomId(`select_variation:${productId}`).setPlaceholder("Clique aqui para ver as opções").addOptions(options)
     );
 
-    return interaction.editReply({ embeds: [embed], components: [row] });
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({
+        title: product.name,
+        subtitle: "Selecione uma opção no menu abaixo para continuar.",
+        description: `${autoDelivery}${product.description || ""}`.trim() || undefined,
+        imageUrl: product.banner_url ? applyCdn(product.banner_url) : null,
+        thumbnailUrl: product.icon_url ? applyCdn(product.icon_url) : null,
+        components: [row],
+        ephemeral: true,
+      }),
+      { ephemeral: true }
+    );
   }
 
   // No variations - direct purchase
@@ -408,15 +420,38 @@ async function startCheckout(interaction, tenant, productId) {
 
 // ── Select Variation (from dropdown) ──
 async function selectVariation(interaction, tenant, productId, fieldId) {
-  await interaction.reply({ content: "⏳ Aguarde, processando seleção...", ephemeral: true });
+  await sendInteractionV2(
+    interaction,
+    "reply",
+    buildStatusCardPayload({
+      title: "⏳ Processando seleção...",
+      description: "Aguarde enquanto preparamos o seu carrinho.",
+      ephemeral: true,
+    }),
+    { ephemeral: true }
+  );
 
   const products = await getProducts(tenant.id, false);
   const product = products.find((p) => p.id === productId);
-  if (!product) return interaction.editReply({ content: "❌ Produto não encontrado." });
+  if (!product) {
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({ title: "❌ Produto não encontrado", description: "Não foi possível localizar este produto.", ephemeral: true }),
+      { ephemeral: true }
+    );
+  }
 
   const fields = await getProductFields(product.id, tenant.id);
   const field = fields.find((f) => f.id === fieldId);
-  if (!field) return interaction.editReply({ content: "❌ Variação não encontrada." });
+  if (!field) {
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({ title: "❌ Variação não encontrada", description: "A opção selecionada não está mais disponível.", ephemeral: true }),
+      { ephemeral: true }
+    );
+  }
 
   // Check stock for this specific field
   const embedConfig = getProductEmbedConfig(product);
@@ -425,7 +460,7 @@ async function selectVariation(interaction, tenant, productId, fieldId) {
   if (checkStock) {
     const sc = await countStock(product.id, tenant.id, fieldId);
     if (sc !== null && sc <= 0) {
-      return interaction.editReply(outOfStockPayload(product.id, tenant.id, fieldId));
+      return sendInteractionV2(interaction, "editReply", outOfStockPayload(product.id, tenant.id, fieldId), { ephemeral: true });
     }
   }
 
@@ -455,7 +490,16 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
   if (priceCents <= 0) {
     await updateOrderStatus(order.id, "paid", { payment_provider: "free" });
     await deliverOrder(order.id, tenant.id);
-    return interaction.editReply({ content: `✅ Pedido **#${order.order_number}** — **${orderName}** entregue gratuitamente! Verifique sua DM.` });
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({
+        title: "✅ Pedido entregue gratuitamente!",
+        description: `Pedido **#${order.order_number}** — **${orderName}** entregue! Verifique sua DM.`,
+        ephemeral: true,
+      }),
+      { ephemeral: true }
+    );
   }
 
   let checkoutThread;
@@ -470,7 +514,16 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
     await checkoutThread.members.add(userId).catch(() => {});
   } catch (err) {
     console.error("[CHECKOUT] create thread error:", err.message);
-    return interaction.editReply({ content: "❌ Erro ao criar o tópico de checkout." });
+    return sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({
+        title: "❌ Erro ao criar carrinho",
+        description: "Não foi possível criar o tópico de checkout.",
+        ephemeral: true,
+      }),
+      { ephemeral: true }
+    );
   }
 
   await updateOrderStatus(order.id, "pending_payment", { checkout_thread_id: checkoutThread.id });
@@ -519,10 +572,6 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
     }
   })();
   const storeName = storeConfig?.store_title || tenant.name || "Loja";
-  const storeLogo = storeConfig?.store_logo_url || tenant.logo_url;
-  const productEmbedConfig = getProductEmbedConfig(product);
-  const resolvedEmbedHex = resolveHexColor(productEmbedConfig.color, resolveHexColor(storeConfig?.embed_color || "#5865F2"));
-  const embedColor = parseInt(resolvedEmbedHex.replace("#", ""), 16);
 
   // Stock count
   let stockCount = "∞";
@@ -547,32 +596,6 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
     username,
   });
 
-  const cartEmbedColor = storeConfig?.cart_embed_color 
-    ? parseInt(resolveHexColor(storeConfig.cart_embed_color).replace("#", ""), 16)
-    : embedColor;
-
-  const reviewEmbed = new EmbedBuilder()
-    .setAuthor({ name: storeConfig?.cart_embed_title || "Carrinho de Compras" })
-    .setColor(cartEmbedColor)
-    .setDescription([
-      `🛍️ **${product.name} (x1)**`,
-      fieldId ? `Campo: \`${fieldName}\`` : null,
-      `Preço unitário: \`${formatBRL(priceCents)}\``,
-      `Total: \`${formatBRL(priceCents)}\``,
-      "",
-      "---",
-      "",
-      `**Subtotal:** \`${formatBRL(priceCents)}\``,
-      `**Total:** \`${formatBRL(priceCents)}\``,
-      "**Forma de Pagamento:** `PIX`"
-    ].filter(Boolean).join("\n"));
-
-  if (storeConfig?.cart_embed_show_footer !== false) {
-    reviewEmbed.setFooter({ text: checkoutFooterText || " ", iconURL: storeLogo || undefined }).setTimestamp();
-  }
-
-  // Product description and image were intentionally removed from checkout per requested design
-
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`checkout_pay:${order.id}`).setLabel("Ir para o Pagamento").setEmoji("1521190651146801222").setStyle(ButtonStyle.Success)
   );
@@ -584,11 +607,23 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
     new ButtonBuilder().setCustomId(`checkout_cancel:${order.id}`).setLabel("Cancelar").setEmoji("1521192495516487932").setStyle(ButtonStyle.Danger)
   );
 
-  await sendWithIdentity(checkoutThread, tenant, {
-    embeds: [reviewEmbed],
+  const cartReviewPayload = buildCartReviewPayload({
+    title: storeConfig?.cart_embed_title || "Carrinho de Compras",
+    productName: product.name,
+    fieldName: fieldId ? fieldName : null,
+    quantity: 1,
+    unitPriceFormatted: formatBRL(priceCents),
+    totalFormatted: formatBRL(priceCents),
+    subtotalFormatted: formatBRL(priceCents),
+    paymentMethod: "PIX",
+    footer: storeConfig?.cart_embed_show_footer !== false ? checkoutFooterText : null,
     components: [row1, row2, row3],
     allowedMentions: { parse: [] },
   });
+
+  // Product description and image were intentionally removed from checkout per requested design
+
+  await sendWithIdentity(checkoutThread, tenant, cartReviewPayload);
 
   // Tell user where to go
   const threadLink = `https://discord.com/channels/${interaction.guild.id}/${checkoutThread.id}`;
@@ -596,7 +631,17 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
     new ButtonBuilder().setLabel("Ir para o carrinho").setStyle(ButtonStyle.Link).setURL(threadLink)
   );
 
-  await interaction.editReply({ content: "✅ | Seu carrinho foi criado com êxito.", components: [linkRow] });
+  await sendInteractionV2(
+    interaction,
+    "editReply",
+    buildStatusCardPayload({
+      title: "✅ Carrinho criado com êxito!",
+      description: "Clique no botão abaixo para acessar seu carrinho e prosseguir para o pagamento.",
+      components: [linkRow],
+      ephemeral: true,
+    }),
+    { ephemeral: true }
+  );
 
   // ── Send "Carrinho aberto" log to logs channel ──
   await sendLog(interaction.guild, tenant, {
@@ -622,7 +667,14 @@ async function processPurchase(interaction, tenant, product, priceCents, fieldId
       const current = await getOrder(order.id);
       if (current?.status === "pending_payment") {
         await updateOrderStatus(order.id, "expired");
-        await checkoutThread.send("🕐 Pedido expirado por falta de pagamento.").catch(() => {});
+        await sendWithIdentity(
+          checkoutThread,
+          tenant,
+          buildStatusCardPayload({
+            title: "🕐 Pedido expirado",
+            description: "Pedido expirado por falta de pagamento.",
+          })
+        ).catch(() => {});
         setTimeout(() => {
           checkoutThread.setArchived?.(true).catch(() => {});
           checkoutThread.setLocked?.(true).catch(() => {});
@@ -726,24 +778,28 @@ async function goToPayment(interaction, tenant, orderId) {
   if (order.status !== "pending_payment") return interaction.followUp({ content: `ℹ️ Pedido não está mais pendente.`, ephemeral: true });
 
   const channel = interaction.channel;
-  const preStoreConfig = await getStoreConfig(tenant.id);
-  const preEmbedColor = await resolveOrderColor(order, preStoreConfig);
-  const loadingMsg = await sendWithIdentity(channel, tenant, { embeds: [new EmbedBuilder().setDescription("⏳ | Gerando QR Code...\nQuase lá, só mais um instante!").setColor(preEmbedColor)] });
+  const loadingMsg = await sendWithIdentity(
+    channel,
+    tenant,
+    buildStatusCardPayload({
+      title: "⏳ Gerando QR Code...",
+      description: "Quase lá, só mais um instante!",
+    })
+  );
 
   const updateLoadingOrSend = async (payload) => {
     try {
       if (loadingMsg && loadingMsg.edit && typeof loadingMsg.edit === "function") {
-        await loadingMsg.edit(payload);
-        return;
+        return await loadingMsg.edit(payload);
       }
       if (loadingMsg && loadingMsg.id) {
         const edited = await editWithIdentity(channel, loadingMsg.id, payload);
-        if (edited) return;
+        if (edited) return edited;
       }
     } catch (editErr) {
       console.error("Failed to edit loading message:", editErr.message);
     }
-    await sendWithIdentity(channel, tenant, payload);
+    return await sendWithIdentity(channel, tenant, payload);
   };
 
   try {
@@ -829,14 +885,12 @@ async function goToPayment(interaction, tenant, orderId) {
       // Check if Split mode is active for this tenant: if active, never allow static PIX
       const splitActive = await isSplitWalletActive(tenant.id);
       if (splitActive) {
-        return updateLoadingOrSend({
-          embeds: [
-            new EmbedBuilder()
-              .setTitle("❌ Gateway Central Indisponível")
-              .setDescription("O modo Split da plataforma está ativo, mas o gateway central não pôde gerar o pagamento. Por favor, verifique as credenciais da Landing Page ou contate o suporte.")
-              .setColor(0xED4245)
-          ]
-        });
+        return updateLoadingOrSend(
+          buildStatusCardPayload({
+            title: "❌ Gateway Central Indisponível",
+            description: "O modo Split da plataforma está ativo, mas o gateway central não pôde gerar o pagamento. Por favor, verifique as credenciais da Landing Page ou contate o suporte.",
+          })
+        );
       }
 
       // Fetch fresh pix_key from tenant in case it was recently updated in dashboard
@@ -849,7 +903,12 @@ async function goToPayment(interaction, tenant, orderId) {
 
       // Static PIX (allowed for Paid Plan tenants when no dynamic gateway is active)
       if (!activePixKey) {
-        return updateLoadingOrSend({ embeds: [new EmbedBuilder().setTitle("❌ Erro").setDescription("Nenhum método de pagamento configurado.").setColor(0xED4245)] });
+        return updateLoadingOrSend(
+          buildStatusCardPayload({
+            title: "❌ Erro",
+            description: "Nenhum método de pagamento configurado.",
+          })
+        );
       }
       brcode = generateStaticBRCode(activePixKey, freshTenant?.name || tenant.name || "Loja", amountBRL, `PED${order.order_number}`);
       await updateOrderStatus(order.id, "pending_payment", { payment_provider: "static_pix", pix_brcode: brcode });
@@ -879,12 +938,10 @@ async function goToPayment(interaction, tenant, orderId) {
       });
     }
 
-    // Send PIX embed
+    // Send PIX rounded Components V2 Container
     const storeConfig = await getStoreConfig(tenant.id);
     const storeName = storeConfig?.store_title || tenant.name || "Loja";
-    const storeLogo = storeConfig?.store_logo_url || tenant.logo_url;
     const timeoutMin = storeConfig?.payment_timeout_minutes || 30;
-    const embedColor = await resolveOrderColor(order, storeConfig);
     const qrLogoUrl = storeConfig?.qr_code_logo_url;
     const qrStyle = storeConfig?.qr_code_style || "classic";
 
@@ -901,24 +958,6 @@ async function goToPayment(interaction, tenant, orderId) {
       time: paymentTime,
       username: order.discord_username || "",
     });
-
-    const pixEmbed = new EmbedBuilder()
-      .setAuthor({ name: "Pagamento PIX", iconURL: "https://cdn.discordapp.com/emojis/1521557393471832295.png" })
-      .setDescription([
-        "⏳ Aguardando confirmação de pagamento.\n",
-        `**Pedido:**`,
-        `• \`${order.product_name}\` **1x**\n`,
-        `💵 **Subtotal:** ${formatBRL(order.total_cents)}`,
-        `\n💸 **Total a Pagar:** ${formatBRL(order.total_cents)}`,
-        `💠 **PIX Copia e Cola:** use o botão **Copiar código pix** abaixo.`,
-        `⚠️ *O código expira em ${timeoutMin} minutos.*`,
-      ].join("\n"))
-      .setColor(embedColor)
-      .setFooter({ text: pixFooterText, iconURL: storeLogo || undefined });
-
-    if (qrImageUrl) {
-      pixEmbed.setImage(qrImageUrl);
-    }
 
     // Buttons: copy + confirm (only for static PIX)
     const copyBtn = new ButtonBuilder()
@@ -940,11 +979,24 @@ async function goToPayment(interaction, tenant, orderId) {
       pixRow = new ActionRowBuilder().addComponents(copyBtn);
     }
 
-    await updateLoadingOrSend({
-      embeds: [pixEmbed],
+    const pixPayload = buildPixPaymentPayload({
+      title: "💠 Pagamento PIX",
+      statusText: "Aguardando confirmação de pagamento.",
+      productName: order.product_name,
+      quantity: order.quantity || 1,
+      subtotalFormatted: formatBRL(order.total_cents),
+      totalFormatted: formatBRL(order.total_cents),
+      timeoutMin,
+      qrImageUrl: qrImageUrl || null,
+      footer: pixFooterText,
       components: [pixRow],
-      files: qrAttachment ? [qrAttachment] : []
     });
+    if (qrAttachment) pixPayload.files = [qrAttachment];
+
+    const sentPixMsg = await updateLoadingOrSend(pixPayload);
+    if (sentPixMsg?.id) {
+      await updateOrderStatus(order.id, "pending_payment", { pix_message_id: sentPixMsg.id }).catch(() => {});
+    }
 
     // ── Start payment polling for providers without reliable webhooks ──
     if (provider && provider.provider_key) {
@@ -957,14 +1009,12 @@ async function goToPayment(interaction, tenant, orderId) {
     const hint = isAuthError
       ? "\n\n🔑 As credenciais da gateway de pagamento parecem inválidas ou expiradas. O administrador da loja deve verificar **Configurações > Gateways** ou ativar a **Carteira Global (Split)** no painel."
       : "";
-    await updateLoadingOrSend({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("❌ Erro ao gerar QR Code PIX")
-          .setDescription(`Não foi possível gerar o pagamento agora.\n\`\`\`${rawMsg.slice(0, 300)}\`\`\`${hint}`)
-          .setColor(0xED4245)
-      ]
-    }).catch(() => {});
+    await updateLoadingOrSend(
+      buildStatusCardPayload({
+        title: "❌ Erro ao gerar QR Code PIX",
+        description: `Não foi possível gerar o pagamento agora.\n\`\`\`${rawMsg.slice(0, 300)}\`\`\`${hint}`,
+      })
+    ).catch(() => {});
   }
 }
 
@@ -1101,39 +1151,35 @@ async function approveOrder(interaction, tenant, orderId) {
 
   // DM buyer
   try {
-    const user = await interaction.client.users.fetch(order.discord_user_id);
-    const dmStoreConfig = await getStoreConfig(tenant.id);
-    const dmEmbedColor = await resolveOrderColor(order, dmStoreConfig);
     const storeName = tenant?.bot_name || tenant?.name || "Loja";
     const storeAvatar = tenant?.bot_avatar_url || tenant?.logo_url || null;
 
-    const paidEmbed = new EmbedBuilder()
-      .setTitle(`Pagamento Confirmado • ${storeName}`)
-      .setDescription(`✅ Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi aprovado!\nSeu produto será entregue em instantes.`)
-      .setColor(dmEmbedColor)
-      .setFooter({ text: storeName, iconURL: storeAvatar || undefined })
-      .setTimestamp();
-
-    if (storeAvatar) paidEmbed.setAuthor({ name: storeName, iconURL: storeAvatar });
-    else paidEmbed.setAuthor({ name: storeName });
-
-    await user.send({ content: `✅ Mensagem de **${storeName}**:`, embeds: [paidEmbed] });
+    await sendDmV2(
+      interaction.client,
+      order.discord_user_id,
+      buildStatusCardPayload({
+        title: `✅ Pagamento Confirmado • ${storeName}`,
+        description: `Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi aprovado!\nSeu produto será entregue em instantes.`,
+        thumbnailUrl: storeAvatar || null,
+        footer: storeName,
+      })
+    );
   } catch {}
 
-  const approveStoreConfig = await getStoreConfig(tenant.id);
-  const approveEmbedColor = await resolveOrderColor(order, approveStoreConfig);
-  const approvedEmbed = new EmbedBuilder()
-    .setTitle("Pedido Aprovado")
-    .setDescription(`✅ Pedido **#${order.order_number}** aprovado por <@${interaction.user.id}>`)
-    .setColor(approveEmbedColor)
-    .addFields(
-      { name: "📦 Produto", value: order.product_name, inline: true },
-      { name: "💰 Valor", value: formatBRL(order.total_cents), inline: true },
-      { name: "👤 Comprador", value: `<@${order.discord_user_id}>`, inline: true },
-    )
-    .setTimestamp();
-
-  await interaction.editReply({ embeds: [approvedEmbed], components: [] });
+  await sendInteractionV2(
+    interaction,
+    "editReply",
+    buildStatusCardPayload({
+      title: "✅ Pedido Aprovado",
+      subtitle: `Pedido #${order.order_number} aprovado por <@${interaction.user.id}>`,
+      detailLines: [
+        `**📦 Produto:** ${order.product_name}`,
+        `**💰 Valor:** \`${formatBRL(order.total_cents)}\` · **👤 Comprador:** <@${order.discord_user_id}>`,
+      ],
+      components: [],
+    }),
+    { ephemeral: false }
+  );
 
   // Log: Pedido aprovado
   await sendLog(interaction.guild, tenant, {
@@ -1167,27 +1213,35 @@ async function rejectOrder(interaction, tenant, orderId) {
   await updateOrderStatus(orderId, "canceled");
 
   try {
-    const user = await interaction.client.users.fetch(order.discord_user_id);
     const storeName = tenant?.bot_name || tenant?.name || "Loja";
     const storeAvatar = tenant?.bot_avatar_url || tenant?.logo_url || null;
 
-    const rejectEmbed = new EmbedBuilder()
-      .setTitle(`❌ Pedido Recusado • ${storeName}`)
-      .setDescription(`Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi recusado.`)
-      .setColor(0xED4245)
-      .setFooter({ text: storeName, iconURL: storeAvatar || undefined })
-      .setTimestamp();
-
-    if (storeAvatar) rejectEmbed.setAuthor({ name: storeName, iconURL: storeAvatar });
-    else rejectEmbed.setAuthor({ name: storeName });
-
-    await user.send({ content: `⚠️ Mensagem de **${storeName}**:`, embeds: [rejectEmbed] });
+    await sendDmV2(
+      interaction.client,
+      order.discord_user_id,
+      buildStatusCardPayload({
+        title: `❌ Pedido Recusado • ${storeName}`,
+        description: `Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi recusado.`,
+        thumbnailUrl: storeAvatar || null,
+        footer: storeName,
+      })
+    );
   } catch {}
 
-  await interaction.editReply({
-    embeds: [new EmbedBuilder().setTitle("❌ Pedido Recusado").setDescription(`Pedido **#${order.order_number}** recusado por <@${interaction.user.id}>`).setColor(0xED4245).addFields({ name: "📦 Produto", value: order.product_name, inline: true }, { name: "👤 Comprador", value: `<@${order.discord_user_id}>`, inline: true }).setTimestamp()],
-    components: [],
-  });
+  await sendInteractionV2(
+    interaction,
+    "editReply",
+    buildStatusCardPayload({
+      title: "❌ Pedido Recusado",
+      subtitle: `Pedido #${order.order_number} recusado por <@${interaction.user.id}>`,
+      detailLines: [
+        `**📦 Produto:** ${order.product_name}`,
+        `**👤 Comprador:** <@${order.discord_user_id}>`,
+      ],
+      components: [],
+    }),
+    { ephemeral: false }
+  );
 
   // Log: Pedido recusado
   const buyerObj = await interaction.client.users.fetch(order.discord_user_id).catch(() => null);
@@ -1220,8 +1274,14 @@ async function cancelOrder(interaction, tenant, orderId) {
 
   const channel = interaction.channel;
   const cancelStoreConfig = await getStoreConfig(tenant.id);
-  const cancelEmbedColor = await resolveOrderColor(order, cancelStoreConfig);
-  await sendWithIdentity(channel, tenant, { embeds: [new EmbedBuilder().setTitle("❌ Compra Cancelada").setDescription(`Pedido **#${order.order_number}** foi cancelado.\nO tópico será arquivado.`).setColor(cancelEmbedColor)] });
+  await sendWithIdentity(
+    channel,
+    tenant,
+    buildStatusCardPayload({
+      title: "❌ Compra Cancelada",
+      description: `Pedido **#${order.order_number}** foi cancelado.\nO tópico será arquivado em instantes.`,
+    })
+  );
 
   // Log: Pedido cancelado pelo cliente
   const buyerObj2 = await interaction.client.users.fetch(order.discord_user_id).catch(() => null);
@@ -1292,9 +1352,18 @@ async function handleCouponModal(interaction, tenant, orderId) {
   await updateOrderStatus(order.id, "pending_payment", { total_cents: newTotal, coupon_id: coupon.id });
   await incrementCouponUsage(coupon.id, coupon.used_count);
 
-  await sendWithIdentity(interaction.channel, tenant, {
-    embeds: [new EmbedBuilder().setTitle("🏷️ Cupom Aplicado!").setDescription(`Cupom **${couponCode}** aplicado!\n\n~~${formatBRL(order.total_cents)}~~ → **${formatBRL(newTotal)}**\nDesconto: **-${formatBRL(discount)}**`).setColor(0x57F287)],
-  });
+  await sendWithIdentity(
+    interaction.channel,
+    tenant,
+    buildStatusCardPayload({
+      title: "🏷️ Cupom Aplicado!",
+      description: `Cupom **${couponCode}** aplicado ao pedido!`,
+      detailLines: [
+        `**Valor anterior:** ~~${formatBRL(order.total_cents)}~~ → **Novo Total:** \`${formatBRL(newTotal)}\``,
+        `**Desconto:** \`-${formatBRL(discount)}\``,
+      ],
+    })
+  );
 
   await interaction.editReply({ content: "✅ Cupom aplicado!" });
 
@@ -1338,11 +1407,17 @@ async function handleQuantityModal(interaction, tenant, orderId) {
   }
 
   const newTotal = unitPrice * qty;
-  await updateOrderStatus(order.id, "pending_payment", { total_cents: newTotal });
+  await updateOrderStatus(order.id, "pending_payment", { total_cents: newTotal, quantity: qty });
 
-  await sendWithIdentity(interaction.channel, tenant, {
-    embeds: [new EmbedBuilder().setTitle("✏️ Quantidade Atualizada").setDescription(`Quantidade: **${qty}x**\nNovo total: **${formatBRL(newTotal)}**`).setColor(await resolveOrderColor(order, await getStoreConfig(tenant.id)))],
-  });
+  await sendWithIdentity(
+    interaction.channel,
+    tenant,
+    buildStatusCardPayload({
+      title: "✏️ Quantidade Atualizada",
+      description: `Quantidade atualizada para **${qty}x**.`,
+      detailLines: [`**Novo total:** \`${formatBRL(newTotal)}\``],
+    })
+  );
 
   await interaction.editReply({ content: `✅ Quantidade atualizada para ${qty}x!` });
 
@@ -1439,38 +1514,47 @@ async function handleMarkDeliveredModal(interaction, tenant, orderId) {
 
   if (content && content.trim() !== "") {
     try {
-      const user = await interaction.client.users.fetch(order.discord_user_id);
       const storeName = tenant?.bot_name || tenant?.name || "Loja";
       const storeAvatar = tenant?.bot_avatar_url || tenant?.logo_url || null;
 
-      const delEmbed = new EmbedBuilder()
-        .setTitle(`📦 Pedido Entregue • ${storeName}`)
-        .setDescription(`Olá! Seu pedido **#${order.order_number}** em **${storeName}** foi entregue com sucesso.\n\n**Produto:** ${order.product_name}\n\n\`\`\`\n${content}\n\`\`\``)
-        .setColor(0x57F287)
-        .setFooter({ text: storeName, iconURL: storeAvatar || undefined })
-        .setTimestamp();
-
-      if (storeAvatar) delEmbed.setAuthor({ name: storeName, iconURL: storeAvatar });
-      else delEmbed.setAuthor({ name: storeName });
-
-      await user.send({
-        content: `📦 **${storeName}** — Seu pedido foi entregue:`,
-        embeds: [delEmbed],
-      });
+      await sendDmV2(
+        interaction.client,
+        order.discord_user_id,
+        buildStatusCardPayload({
+          title: `📦 Pedido Entregue • ${storeName}`,
+          description: `Olá! Seu pedido **#${order.order_number}** em **${storeName}** foi entregue com sucesso.`,
+          detailLines: [
+            `**Produto:** ${order.product_name}`,
+            `\`\`\`\n${content}\n\`\`\``,
+          ],
+          thumbnailUrl: storeAvatar || null,
+          footer: storeName,
+        })
+      );
     } catch (err) {
       console.log("Failed to send DM for manual delivery:", err);
     }
   }
 
-  await sendWithIdentity(interaction.channel, tenant, {
-    embeds: [new EmbedBuilder().setTitle("Entrega Confirmada").setDescription(`✅ Pedido **#${order.order_number}** marcado como entregue por <@${interaction.user.id}>.`).setColor(await resolveOrderColor(order, await getStoreConfig(tenant.id)))],
+  await sendWithIdentity(
+    interaction.channel,
+    tenant,
+    buildStatusCardPayload({
+      title: "✅ Entrega Confirmada",
+      description: `Pedido **#${order.order_number}** marcado como entregue por <@${interaction.user.id}>.`,
+    })
+  );
 
-  });
-
-  await interaction.editReply({
-    embeds: [new EmbedBuilder().setTitle("Pedido Entregue").setDescription(`✅ Pedido **#${order.order_number}** (${order.product_name}) entregue.\nO carrinho será fechado em 10 segundos.`).setColor(0x57F287)],
-    components: [],
-  });
+  await sendInteractionV2(
+    interaction,
+    "editReply",
+    buildStatusCardPayload({
+      title: "✅ Pedido Entregue",
+      description: `Pedido **#${order.order_number}** (${order.product_name}) entregue.\nO carrinho será fechado em 10 segundos.`,
+      components: [],
+    }),
+    { ephemeral: false }
+  );
 
   // Schedule Discord.js thread archive + ticket channel delete in 10 seconds
   setTimeout(async () => {
@@ -1539,12 +1623,13 @@ async function handleMarkDeliveredModal(interaction, tenant, orderId) {
     try {
       const checkoutThread = await interaction.client.channels.fetch(order.checkout_thread_id).catch(() => null);
       if (checkoutThread) {
-        await checkoutThread.send({
-          embeds: [new EmbedBuilder()
-            .setTitle("Pedido Entregue")
-            .setDescription(`✅ Pedido **#${order.order_number}** (${order.product_name}) entregue.\nEste carrinho será fechado em 10 segundos.`)
-            .setColor(0x57F287)],
-        }).catch(() => {});
+        await sendV2ViaChannel(
+          checkoutThread,
+          buildStatusCardPayload({
+            title: "✅ Pedido Entregue",
+            description: `Pedido **#${order.order_number}** (${order.product_name}) entregue.\nEste carrinho será fechado em 10 segundos.`,
+          })
+        ).catch(() => {});
       }
     } catch (err) {
       // ignore
@@ -1579,27 +1664,31 @@ async function cancelManual(interaction, tenant, orderId) {
   await updateOrderStatus(orderId, "canceled");
 
   try {
-    const user = await interaction.client.users.fetch(order.discord_user_id);
     const storeName = tenant?.bot_name || tenant?.name || "Loja";
     const storeAvatar = tenant?.bot_avatar_url || tenant?.logo_url || null;
 
-    const cancelEmbed = new EmbedBuilder()
-      .setTitle(`❌ Pedido Cancelado • ${storeName}`)
-      .setDescription(`Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi cancelado.`)
-      .setColor(0xED4245)
-      .setFooter({ text: storeName, iconURL: storeAvatar || undefined })
-      .setTimestamp();
-
-    if (storeAvatar) cancelEmbed.setAuthor({ name: storeName, iconURL: storeAvatar });
-    else cancelEmbed.setAuthor({ name: storeName });
-
-    await user.send({ content: `⛔ Mensagem de **${storeName}**:`, embeds: [cancelEmbed] });
+    await sendDmV2(
+      interaction.client,
+      order.discord_user_id,
+      buildStatusCardPayload({
+        title: `❌ Pedido Cancelado • ${storeName}`,
+        description: `Seu pedido **#${order.order_number}** (${order.product_name}) em **${storeName}** foi cancelado.`,
+        thumbnailUrl: storeAvatar || null,
+        footer: storeName,
+      })
+    );
   } catch {}
 
-  await interaction.editReply({
-    embeds: [new EmbedBuilder().setTitle("❌ Pedido Cancelado").setDescription(`Pedido **#${order.order_number}** cancelado por <@${interaction.user.id}>.`).setColor(0xED4245)],
-    components: [],
-  });
+  await sendInteractionV2(
+    interaction,
+    "editReply",
+    buildStatusCardPayload({
+      title: "❌ Pedido Cancelado",
+      description: `Pedido **#${order.order_number}** cancelado por <@${interaction.user.id}>.`,
+      components: [],
+    }),
+    { ephemeral: false }
+  );
 
   // Log: Cancelamento manual pelo admin
   const buyerObj2 = await interaction.client.users.fetch(order.discord_user_id).catch(() => null);
@@ -1676,20 +1765,22 @@ async function viewVariations(interaction, tenant, productId) {
   const fields = await getProductFields(productId, product.tenant_id);
   if (!fields.length) return interaction.reply({ content: "Este produto não tem variações.", ephemeral: true });
 
-  const storeConfig = await getStoreConfig(product.tenant_id);
-  const { data: fullProduct } = await supabase.from("products").select("*").eq("id", productId).single();
-  const embedColor = fullProduct ? resolveProductColor(fullProduct, storeConfig) : parseInt(resolveHexColor(storeConfig?.embed_color || "#5865F2").replace("#", ""), 16);
-
   const fieldLines = fields.map((f) => {
     const emoji = f.emoji || "•";
     const desc = f.description ? ` - ${f.description}` : "";
     return `${emoji} **${f.name}** — ${formatBRL(f.price_cents)}${desc}`;
   });
 
-  return interaction.reply({
-    embeds: [new EmbedBuilder().setTitle(`📋 Variações de ${product.name}`).setDescription(fieldLines.join("\n")).setColor(embedColor)],
-    ephemeral: true,
-  });
+  return sendInteractionV2(
+    interaction,
+    "reply",
+    buildStatusCardPayload({
+      title: `📋 Variações de ${product.name}`,
+      description: fieldLines.join("\n"),
+      ephemeral: true,
+    }),
+    { ephemeral: true }
+  );
 }
 
 // ── View Details ──
@@ -1699,29 +1790,32 @@ async function viewDetails(interaction, tenant, productId) {
   if (!product) return interaction.reply({ content: "❌ Produto não encontrado.", ephemeral: true });
 
   const fields = await getProductFields(productId, tenant.id);
-  const storeConfig = await getStoreConfig(tenant.id);
-  const embedColor = resolveProductColor(product, storeConfig);
 
   const autoDeliveryText = product.auto_delivery ? "⚡ **Entrega Automática!**\n\n" : "";
-  const embed = new EmbedBuilder()
-    .setTitle(`ℹ️ ${product.name}`)
-    .setDescription(`${autoDeliveryText}${product.description || "Sem descrição."}`)
-    .setColor(embedColor)
-    .addFields(
-      { name: "💰 Preço", value: formatBRL(product.price_cents), inline: true },
-      { name: "📦 Tipo", value: product.type === "digital_auto" ? "Digital" : product.type === "service" ? "Serviço" : "Híbrido", inline: true },
-    );
+  const detailLines = [
+    `**💰 Preço:** \`${formatBRL(product.price_cents)}\` · **📦 Tipo:** \`${product.type === "digital_auto" ? "Digital" : product.type === "service" ? "Serviço" : "Híbrido"}\``,
+  ];
 
   if (product.show_stock && product.stock !== null) {
-    embed.addFields({ name: "📊 Estoque", value: `${product.stock} disponíveis`, inline: true });
+    detailLines.push(`**📊 Estoque:** \`${product.stock} disponíveis\``);
   }
   if (fields.length > 0) {
-    embed.addFields({ name: "📋 Variações", value: `${fields.length} opções disponíveis`, inline: true });
+    detailLines.push(`**📋 Variações:** \`${fields.length} opções disponíveis\``);
   }
-  if (product.banner_url) embed.setImage(applyCdn(product.banner_url));
-  if (product.icon_url) embed.setThumbnail(applyCdn(product.icon_url));
 
-  return interaction.reply({ embeds: [embed], ephemeral: true });
+  return sendInteractionV2(
+    interaction,
+    "reply",
+    buildStatusCardPayload({
+      title: `ℹ️ ${product.name}`,
+      description: `${autoDeliveryText}${product.description || "Sem descrição."}`,
+      detailLines,
+      imageUrl: product.banner_url ? applyCdn(product.banner_url) : null,
+      thumbnailUrl: product.icon_url ? applyCdn(product.icon_url) : null,
+      ephemeral: true,
+    }),
+    { ephemeral: true }
+  );
 }
 
 module.exports = {

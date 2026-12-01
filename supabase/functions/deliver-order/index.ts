@@ -7,6 +7,7 @@ import {
   resolveFeedbackChannelId,
   buildFeedbackLinkButton,
 } from "../_shared/discord-emojis.ts";
+import { buildStatusCardPayload } from "../_shared/v2-containers.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -307,25 +308,21 @@ serve(async (req) => {
         : order.payment_provider === "static_pix" ? "PIX Manual"
         : order.payment_provider || "PIX";
 
+      const timeLabel = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
       await fetch(`${DISCORD_API}/channels/${checkoutThreadId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [{
+        body: JSON.stringify(
+          buildStatusCardPayload({
             title: tr(lang, "order_approved_title"),
-            description: tr(lang, "order_approved_desc"),
-            color: purchaseEmbedColor,
-            fields: [
-              { name: `**${tr(lang, "details_label")}**`, value: `${orderQty}x ${order.product_name} | ${formatMoney(order.total_cents, order.currency)}`, inline: false },
-              { name: `**${tr(lang, "payment_gateway_label")}**`, value: providerLabel, inline: true },
-              { name: `**${tr(lang, "order_id_label")}**`, value: `\`${order.id}\``, inline: true },
+            subtitle: tr(lang, "order_approved_desc"),
+            detailLines: [
+              `**${tr(lang, "details_label")}:** \`${orderQty}x ${order.product_name} | ${formatMoney(order.total_cents, order.currency)}\``,
+              `**${tr(lang, "payment_gateway_label")}:** \`${providerLabel}\` · **${tr(lang, "order_id_label")}:** \`${order.id}\``,
             ],
-            footer: {
-              text: `${tenant?.name || tr(lang, "store_default")} â€¢ ${tr(lang, "today_at")} ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}`,
-              icon_url: tenant?.logo_url || undefined,
-            },
-          }],
-        }),
+            footer: `${tenant?.name || tr(lang, "store_default")} • ${tr(lang, "today_at")} ${timeLabel}`,
+          })
+        ),
       });
     }
 
@@ -356,26 +353,22 @@ serve(async (req) => {
         : order.payment_provider === "misticpay" ? "Mistic Pay"
         : order.payment_provider || "PIX";
 
+      const dmTimeLabel = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
       await fetch(`${DISCORD_API}/channels/${dmChannelId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [{
-            author: storeBrand,
+        body: JSON.stringify(
+          buildStatusCardPayload({
             title: tr(lang, "payment_confirmed_title"),
-            description: trf(lang, "payment_confirmed_desc", { total: formatMoney(order.total_cents, order.currency) }),
-            color: purchaseEmbedColor,
-            fields: [
-              { name: `**${tr(lang, "details_label")}**`, value: `${orderQty}x ${order.product_name}`, inline: false },
-              { name: `**${tr(lang, "payment_gateway_label")}**`, value: providerLabel, inline: true },
-              { name: `**${tr(lang, "order_id_label")}**`, value: `\`${order.id}\``, inline: true },
+            subtitle: trf(lang, "payment_confirmed_desc", { total: formatMoney(order.total_cents, order.currency) }),
+            detailLines: [
+              `**${tr(lang, "details_label")}:** \`${orderQty}x ${order.product_name}\``,
+              `**${tr(lang, "payment_gateway_label")}:** \`${providerLabel}\` · **${tr(lang, "order_id_label")}:** \`${order.id}\``,
             ],
-            footer: {
-              text: `${storeBrand.name} â€¢ ${tr(lang, "today_at")} ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}`,
-              icon_url: storeBrand.icon_url,
-            },
-          }],
-        }),
+            thumbnailUrl: storeBrand.icon_url || null,
+            footer: `${storeBrand.name} • ${tr(lang, "today_at")} ${dmTimeLabel}`,
+          })
+        ),
       });
 
       // 6b. Send stock content + .txt file (auto-delivery)
@@ -461,24 +454,12 @@ serve(async (req) => {
         }
       }
 
-      // 6c. Send "Entrega Realizada" embed with action buttons
-      const deliveryEmbed: any = {
-        author: storeBrand,
-        title: `${tr(lang, "order_label")} #${order.id}`,
-        description: isAutoDelivery && stockItems.length > 0
-          ? `**${tr(lang, "delivered_heading")}**\n${tr(lang, "delivered_attachment_desc")}`
-          : isAutoDelivery
-          ? `**${tr(lang, "out_of_stock_heading")}**\n${tr(lang, "out_of_stock_customer_desc")}`
-          : `**${tr(lang, "manual_delivery_heading")}**\n${tr(lang, "manual_delivery_customer_desc")}`,
-        color: embedColor,
-        fields: [
-          { name: `**${tr(lang, "details_label")}**`, value: `${orderQty}x ${order.product_name} | ${formatMoney(order.total_cents, order.currency)}`, inline: false },
-        ],
-        footer: {
-          text: `${storeBrand.name} â€¢ ${tr(lang, "today_at")} ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}`,
-          icon_url: storeBrand.icon_url,
-        },
-      };
+      // 6c. Send "Entrega Realizada" rounded V2 card with action buttons
+      const deliveryDesc = isAutoDelivery && stockItems.length > 0
+        ? `**${tr(lang, "delivered_heading")}**\n${tr(lang, "delivered_attachment_desc")}`
+        : isAutoDelivery
+        ? `**${tr(lang, "out_of_stock_heading")}**\n${tr(lang, "out_of_stock_customer_desc")}`
+        : `**${tr(lang, "manual_delivery_heading")}**\n${tr(lang, "manual_delivery_customer_desc")}`;
 
       const dmButtons: any[] = [];
 
@@ -486,19 +467,27 @@ serve(async (req) => {
         dmButtons.push({
           type: 1,
           components: [
-            { type: 2, style: 3, label: tr(lang, "copy_delivered_button"), emoji: { name: "ðŸ“‹" }, custom_id: `copy_delivered:${order.id}` },
+            { type: 2, style: 3, label: tr(lang, "copy_delivered_button"), emoji: { name: "📋" }, custom_id: `copy_delivered:${order.id}` },
           ],
         });
       }
 
-
+      const deliveryTimeLabel = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
       await fetch(`${DISCORD_API}/channels/${dmChannelId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [deliveryEmbed],
-          components: dmButtons,
-        }),
+        body: JSON.stringify(
+          buildStatusCardPayload({
+            title: `${tr(lang, "order_label")} #${order.id}`,
+            description: deliveryDesc,
+            detailLines: [
+              `**${tr(lang, "details_label")}:** \`${orderQty}x ${order.product_name} | ${formatMoney(order.total_cents, order.currency)}\``,
+            ],
+            thumbnailUrl: storeBrand.icon_url || null,
+            footer: `${storeBrand.name} • ${tr(lang, "today_at")} ${deliveryTimeLabel}`,
+            components: dmButtons,
+          })
+        ),
       });
 
       // â”€â”€â”€ Segunda mensagem: pedido de avaliaÃ§Ã£o (estilo referÃªncia) â”€â”€â”€
@@ -531,23 +520,23 @@ serve(async (req) => {
       await fetch(`${DISCORD_API}/channels/${checkoutThreadId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [{
+        body: JSON.stringify(
+          buildStatusCardPayload({
+            title: "✅ Entrega realizada",
             description: tr(lang, "delivery_done"),
-            color: 0x2B2D31,
-          }],
-          components: [
-            {
-              type: 1,
-              components: [{
-                type: 2,
-                style: 5,
-                label: tr(lang, "go_to_order"),
-                url: dmLink,
-              }],
-            },
-          ],
-        }),
+            components: [
+              {
+                type: 1,
+                components: [{
+                  type: 2,
+                  style: 5,
+                  label: tr(lang, "go_to_order"),
+                  url: dmLink,
+                }],
+              },
+            ],
+          })
+        ),
       });
 
       // Rename thread to âœ… prefix
@@ -575,24 +564,23 @@ serve(async (req) => {
       await fetch(`${DISCORD_API}/channels/${checkoutThreadId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          embeds: [{
+        body: JSON.stringify(
+          buildStatusCardPayload({
             title: embedTitle,
             description: embedDesc,
-            color: 0xFEE75C,
-            fields: [
-              { name: `ðŸ‘¤ ${tr(lang, "buyer_label")}`, value: `<@${order.discord_user_id}>`, inline: true },
-              { name: `ðŸ“¦ ${tr(lang, "product_label")}`, value: order.product_name, inline: true },
+            detailLines: [
+              `**👤 ${tr(lang, "buyer_label")}:** <@${order.discord_user_id}>`,
+              `**📦 ${tr(lang, "product_label")}:** ${order.product_name}`,
             ],
-          }],
-          components: [{
-            type: 1,
-            components: [
-              { type: 2, style: 3, label: tr(lang, "mark_delivered"), custom_id: `mark_delivered_${order.id}` },
-              { type: 2, style: 4, label: tr(lang, "cancel_order"), custom_id: `cancel_manual_${order.id}` },
-            ],
-          }],
-        }),
+            components: [{
+              type: 1,
+              components: [
+                { type: 2, style: 3, label: tr(lang, "mark_delivered"), custom_id: `mark_delivered_${order.id}` },
+                { type: 2, style: 4, label: tr(lang, "cancel_order"), custom_id: `cancel_manual_${order.id}` },
+              ],
+            }],
+          })
+        ),
       });
     }
 
