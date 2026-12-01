@@ -672,6 +672,8 @@ serve(async (req) => {
         .single();
 
       const productPayload = await buildProductPayload(supabase, tenant_id, product_id, botToken, tenant, storeConfig);
+      delete payload.embeds;
+      delete payload.content;
       Object.assign(payload, productPayload);
     } else if (buttons && Array.isArray(buttons) && buttons.length > 0) {
       const styleMap: Record<string, number> = {
