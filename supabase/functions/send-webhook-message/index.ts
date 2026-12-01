@@ -6,6 +6,7 @@ import {
   resolveFeedbackChannelId,
   buildFeedbackLinkButton,
 } from "../_shared/discord-emojis.ts";
+import { DISCORD_IS_COMPONENTS_V2_FLAG } from "../_shared/v2-containers.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -233,16 +234,10 @@ async function buildProductPayload(
   }
 
   const desc = `${deliveryLine}${product.description || ""}`.trim();
-  const embed: Record<string, any> = {
-    title: product.name,
-    fields: [],
-  };
+  const titleText = `### ${String(product.name || "Produto").trim()}`;
 
-  if (desc) {
-    embed.description = desc;
-  }
-
-  // Price field
+  // Price & Stock summary
+  const summaryParts: string[] = [];
   if (embedConfig.show_price !== false) {
     const priceLabel = localizedOrCustom(embedConfig.price_label, lang, "price_label");
     const currency = (product.currency || "BRL").toUpperCase();
@@ -253,11 +248,7 @@ async function buildProductPayload(
     } catch {
       formattedPrice = `${currency} ${((product.price_cents || 0) / 100).toFixed(2)}`;
     }
-    embed.fields.push({
-      name: `**${priceLabel}**`,
-      value: `\`${formattedPrice}\``,
-      inline: true,
-    });
+    summaryParts.push(`**${priceLabel}:** \`${formattedPrice}\``);
   }
 
   // Stock count
@@ -269,22 +260,17 @@ async function buildProductPayload(
     .eq("tenant_id", tenant_id)
     .eq("delivered", false);
 
-  // Stock field
   if (embedConfig.show_stock_field !== false) {
     const stockLabel = localizedOrCustom(embedConfig.stock_label, lang, "stock_label");
-    embed.fields.push({
-      name: stockLabel,
-      value: isInfiniteStock ? "`∞`" : `\`${realStockCount ?? 0}\``,
-      inline: true,
-    });
+    summaryParts.push(`**${stockLabel}:** ${isInfiniteStock ? "`∞`" : `\`${realStockCount ?? 0}\``}`);
   }
 
   // Footer
+  let footerText = "";
   if (embedConfig.show_footer !== false) {
     const stock = isInfiniteStock ? 999999 : (realStockCount ?? 0);
     const localeMap: Record<Lang, string> = { "pt-BR": "pt-BR", en: "en-US", de: "de-DE" };
     const dateStr = new Date().toLocaleString(localeMap[lang]);
-    let footerText: string;
     if (stock > 0) {
       footerText = localizedOrCustom(embedConfig.footer_available_text, lang, "footer_available")
         .replace(/\{loja\}/gi, tenant?.name || tr(lang, "store_default"))
@@ -300,26 +286,8 @@ async function buildProductPayload(
     } else {
       footerText = `${tenant?.name || tr(lang, "store_default")} • ${dateStr}`;
     }
-
-    let footerIconUrl: string | undefined;
-    const emojiMatch = footerText.match(/<(a?):[a-zA-Z0-9_]+:(\d+)>/);
-    if (emojiMatch) {
-      const isAnimated = emojiMatch[1] === "a";
-      const emojiId = emojiMatch[2];
-      footerIconUrl = `https://cdn.discordapp.com/emojis/${emojiId}.${isAnimated ? "gif" : "png"}`;
-      footerText = footerText.replace(/<a?:[a-zA-Z0-9_]+:\d+>\s*/g, "").trim();
-    }
-
-    embed.footer = { text: footerText, icon_url: footerIconUrl };
+    footerText = footerText.replace(/<a?:[a-zA-Z0-9_]+:\d+>\s*/g, "").trim();
   }
-
-  if (!isDefaultColor) {
-    embed.color = parseInt(finalColor.replace("#", ""), 16);
-  }
-  if (product.banner_url) {
-    embed.image = { url: product.banner_url };
-  }
-  if (product.icon_url) embed.thumbnail = { url: product.icon_url };
 
   // Button (dark gray secondary style + crisp white application emojis matching store design)
   const styleMap: Record<string, number> = {
@@ -465,9 +433,48 @@ async function buildProductPayload(
     finalComponents = [{ type: 1, components: rowComponents }];
   }
 
+  const containerComponents: Record<string, any>[] = [];
+
+  if (product.icon_url && /^https?:\/\//i.test(String(product.icon_url).trim())) {
+    containerComponents.push({
+      type: 9,
+      components: [{ type: 10, content: titleText }],
+      accessory: { type: 11, media: { url: String(product.icon_url).trim() } },
+    });
+  } else {
+    containerComponents.push({ type: 10, content: titleText });
+  }
+
+  if (product.banner_url && /^https?:\/\//i.test(String(product.banner_url).trim())) {
+    containerComponents.push({
+      type: 12,
+      items: [{ media: { url: String(product.banner_url).trim() } }],
+    });
+  }
+
+  const bodyBlocks: string[] = [];
+  if (desc) bodyBlocks.push(desc);
+  if (summaryParts.length > 0) bodyBlocks.push(summaryParts.join(" · "));
+  if (footerText) bodyBlocks.push(`-# ${footerText}`);
+
+  if (bodyBlocks.length > 0) {
+    containerComponents.push({ type: 14, divider: true, spacing: 1 });
+    containerComponents.push({ type: 10, content: bodyBlocks.join("\n\n").slice(0, 3900) });
+  }
+
+  if (finalComponents.length > 0) {
+    containerComponents.push({ type: 14, divider: true, spacing: 1 });
+    containerComponents.push(...finalComponents);
+  }
+
   const payload: Record<string, any> = {
-    embeds: [embed],
-    components: finalComponents,
+    flags: DISCORD_IS_COMPONENTS_V2_FLAG,
+    components: [
+      {
+        type: 17,
+        components: containerComponents,
+      },
+    ],
   };
 
   return payload;
@@ -544,7 +551,7 @@ async function syncProductMessages(
         Authorization: `Bot ${botToken}`,
         "Content-Type": "application/json",
       };
-      body = payload;
+      body = { ...payload, content: null, embeds: [] };
 
       const res = await fetch(editUrl, {
         method: "PATCH",
