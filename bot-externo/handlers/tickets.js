@@ -1046,37 +1046,50 @@ async function sendTicketLog(client, ticket, closedByUserId, closedByUsername, a
   }
 
   // DM transcript to user
-  if (components.length > 0) {
+  if (components.length > 0 && transcriptUrl) {
     try {
       const user = await client.users.fetch(ticket.discord_user_id);
-      const transcriptUrl = components[0].components[0].data.url;
       const storeName = tenant?.bot_name || tenant?.name || "Loja";
       const storeAvatar = tenant?.bot_avatar_url || tenant?.logo_url || null;
 
-      const dmEmbed = new EmbedBuilder()
-        .setTitle(`📜 Transcript do Ticket • ${storeName}`)
-        .setDescription(`Seu ticket em **${storeName}** foi **${statusLabel.toLowerCase()}** por **@${closedByUsername}**.\nClique no botão abaixo para visualizar o histórico completo.`)
-        .setColor(embedColor)
-        .addFields(
-          { name: "Produto", value: ticket.product_name || "Suporte Geral", inline: true },
-          { name: "Duração", value: durationStr, inline: true },
-        )
-        .setTimestamp()
-        .setFooter({ text: storeName, iconURL: storeAvatar || undefined });
-
+      const dmContainerComponents = [];
+      const dmHeaderText = `## 📜 Transcript do Ticket • ${storeName}\nSeu ticket em **${storeName}** foi **${statusLabel.toLowerCase()}** por **@${closedByUsername}**.`;
       if (storeAvatar) {
-        dmEmbed.setAuthor({ name: storeName, iconURL: storeAvatar });
+        dmContainerComponents.push({
+          type: 9,
+          components: [{ type: 10, content: dmHeaderText }],
+          accessory: { type: 11, media: { url: storeAvatar } },
+        });
       } else {
-        dmEmbed.setAuthor({ name: storeName });
+        dmContainerComponents.push({ type: 10, content: dmHeaderText });
       }
 
-      applyDrikaCover(dmEmbed, tenant);
+      dmContainerComponents.push({ type: 14, divider: true, spacing: 1 });
+      dmContainerComponents.push({
+        type: 10,
+        content: `**Produto:** ${ticket.product_name || "Suporte Geral"}\n**Duração:** ${durationStr}`,
+      });
+      dmContainerComponents.push({ type: 14, divider: true, spacing: 1 });
+      dmContainerComponents.push({
+        type: 1,
+        components: [
+          new ButtonBuilder()
+            .setCustomId(`transcript_view_${ticket.id}`)
+            .setLabel("Ver Transcript")
+            .setEmoji("1521188814498959481")
+            .setStyle(ButtonStyle.Secondary)
+            .toJSON(),
+        ],
+      });
+
       await user.send({
-        content: `📜 **${storeName}** — Seu atendimento foi finalizado:`,
-        embeds: [dmEmbed],
-        components: [new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setLabel("Ver Transcript").setEmoji("🔄").setStyle(ButtonStyle.Link).setURL(transcriptUrl)
-        )],
+        flags: 32768,
+        components: [
+          {
+            type: 17,
+            components: dmContainerComponents,
+          },
+        ],
       });
     } catch {}
   }
