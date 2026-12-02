@@ -1009,7 +1009,7 @@ async function sendTicketLog(client, ticket, closedByUserId, closedByUsername, a
 
       if (transcriptUrl) {
         components = [new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setLabel("Ver Transcript").setEmoji("🔄").setStyle(ButtonStyle.Link).setURL(transcriptUrl)
+          new ButtonBuilder().setCustomId(`transcript_view_${ticket.id}`).setLabel("Ver Transcript").setEmoji("1521188814498959481").setStyle(ButtonStyle.Secondary)
         )];
       }
     }

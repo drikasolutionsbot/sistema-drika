@@ -395,28 +395,47 @@ Deno.serve(async (req) => {
           });
         }
 
-        const logEmbed = {
-          title: "âœ… | Membro verificado",
-          color: 0x57F287,
-          fields: logFields,
-          thumbnail: tenantData.logo_url ? { url: tenantData.logo_url } : (discordAvatar ? { url: discordAvatar } : undefined),
-          timestamp: new Date().toISOString(),
-        };
+        const thumbUrl = tenantData.logo_url || discordAvatar || undefined;
+        const containerComponents: any[] = [];
 
-        const logPayload: any = {
-          embeds: [logEmbed],
+        const headerText = `## ✅ | Membro verificado\n👤 **Usuário:** <@${discordUserId}> \`(${discordUsername})\``;
+        if (thumbUrl) {
+          containerComponents.push({
+            type: 9,
+            components: [{ type: 10, content: headerText }],
+            accessory: { type: 11, media: { url: thumbUrl } },
+          });
+        } else {
+          containerComponents.push({ type: 10, content: headerText });
+        }
+
+        containerComponents.push({ type: 14, divider: true, spacing: 1 });
+
+        let detailsText = `📅 **Conta no Discord:** ${accountAgeDays} dias no Discord\n🔗 **IP:** \`${ip}\``;
+        if (roleId) {
+          detailsText += `\n📋 **Cargo:** ${roleApplied ? `✅ <@&${roleId}> atribuído` : `❌ Falha ao atribuir: ${roleError}`}`;
+        }
+        containerComponents.push({ type: 10, content: detailsText });
+
+        containerComponents.push({ type: 14, divider: true, spacing: 1 });
+        containerComponents.push({
+          type: 1,
           components: [
             {
-              type: 1,
-              components: [
-                {
-                  type: 2,
-                  style: 5,
-                  label: "Ver localizaÃ§Ã£o",
-                  url: ip !== "N/A" ? `https://ipinfo.io/${ip}` : "https://ipinfo.io",
-                  emoji: { name: "ðŸŒ" },
-                },
-              ],
+              type: 2,
+              style: 5,
+              label: "Ver localização",
+              url: ip !== "N/A" ? `https://ipinfo.io/${ip}` : "https://ipinfo.io",
+            },
+          ],
+        });
+
+        const logPayload: any = {
+          flags: 32768,
+          components: [
+            {
+              type: 17,
+              components: containerComponents,
             },
           ],
         };
