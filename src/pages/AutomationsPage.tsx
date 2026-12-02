@@ -317,6 +317,15 @@ const AutomationsPage = () => {
         config.title = "🛒 Novo Pedido Criado";
         config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       }
+    } else {
+      if (type === "send_message") {
+        config.message = "👋 Olá {user}! Bem-vindo(a) ao **{server}**! Agora somos **{member_count}** membros.";
+      } else if (type === "send_dm") {
+        config.message = "👋 Olá {user}! Mensagem automática do servidor **{server}**.";
+      } else if (type === "send_embed") {
+        config.title = "⚡ Notificação Automática";
+        config.description = "Usuário: {user}\nServidor: **{server}** ({member_count} membros)";
+      }
     }
 
     setFormActions([...formActions, { type, config }]);
