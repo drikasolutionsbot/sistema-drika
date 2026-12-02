@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   HandMetal, Store, Shield, Gift, Crown, Link2, Ticket, Zap, Cloud, MessageSquare,
   Plus, Puzzle, Loader2,
@@ -55,6 +56,7 @@ export const ModulesTab = () => {
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const { tenantId } = useTenant();
+  const navigate = useNavigate();
 
   const loadModules = useCallback(async () => {
     if (!tenantId) return;
@@ -104,6 +106,9 @@ export const ModulesTab = () => {
       });
       if (error) throw error;
       if (data?.error) throw new Error(data.error);
+      if (mod.module_key === "automations" && nextEnabled) {
+        navigate("/automations");
+      }
     } catch (err: any) {
       setModules((prev) =>
         prev.map((m) => (m.id === mod.id ? { ...m, enabled: mod.enabled } : m))
@@ -184,11 +189,14 @@ export const ModulesTab = () => {
       <div className="grid gap-3 sm:grid-cols-2">
         {modules.map((mod) => {
           const Icon = ICON_MAP[mod.icon_key] || Puzzle;
+          const isAutomations = mod.module_key === "automations";
           return (
             <div
               key={mod.id}
+              onClick={isAutomations ? () => navigate("/automations") : undefined}
               className={cn(
                 "flex items-center justify-between rounded-xl border border-border bg-card p-4 transition-all",
+                isAutomations && "cursor-pointer hover:border-primary/40",
                 !mod.enabled && "opacity-50"
               )}
             >
@@ -201,7 +209,7 @@ export const ModulesTab = () => {
                   <p className="text-xs text-muted-foreground truncate">{mod.description}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                 <Switch checked={mod.enabled} onCheckedChange={() => toggleModule(mod)} />
                 {mod.custom && (
                   <Button
