@@ -304,7 +304,7 @@ const AutomationsPage = () => {
         config.message = "✅ **Pagamento Confirmado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       } else if (type === "send_dm") {
         config.message = "✅ Olá {user}! Seu pagamento do pedido **#{order_number}** ({product}) no valor de **{total}** foi confirmado!";
-      } else if (type === "send_embed") {
+      } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "✅ Pagamento Confirmado";
         config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       }
@@ -313,7 +313,7 @@ const AutomationsPage = () => {
         config.message = "🛒 **Novo Pedido Criado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       } else if (type === "send_dm") {
         config.message = "🛒 Olá {user}! Seu pedido **#{order_number}** ({product}) foi criado. Aguardando pagamento de **{total}**.";
-      } else if (type === "send_embed") {
+      } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "🛒 Novo Pedido Criado";
         config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       }
@@ -322,10 +322,14 @@ const AutomationsPage = () => {
         config.message = "👋 Olá {user}! Bem-vindo(a) ao **{server}**! Agora somos **{member_count}** membros.";
       } else if (type === "send_dm") {
         config.message = "👋 Olá {user}! Mensagem automática do servidor **{server}**.";
-      } else if (type === "send_embed") {
+      } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "⚡ Notificação Automática";
         config.description = "Usuário: {user}\nServidor: **{server}** ({member_count} membros)";
       }
+    }
+
+    if (type === "ban_member") {
+      config.reason = "Ação automática executada pelo servidor {server}";
     }
 
     setFormActions([...formActions, { type, config }]);
