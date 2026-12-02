@@ -966,21 +966,6 @@ async function sendTicketLog(client, ticket, closedByUserId, closedByUsername, a
     ? `ticket-${ticket.discord_username || "unknown"}`
     : `ticket-${ticket.id.slice(0, 8)}`;
 
-  const logEmbed = new EmbedBuilder()
-    .setTitle(`${statusEmoji} Ticket - ${statusLabel}`)
-    .setColor(embedColor)
-    .addFields(
-      { name: "Ticket Owner", value: `<@${ticket.discord_user_id}>\n@${ticket.discord_username || "unknown"}`, inline: true },
-      { name: "Ticket Name", value: ticketName, inline: true },
-      { name: "Closed By", value: `<@${closedByUserId}>\n@${closedByUsername}`, inline: true },
-      { name: "📊 Mensagens", value: `${msgs.length}`, inline: true },
-      { name: "⏱️ Duração", value: durationStr, inline: true },
-      { name: "👥 Participantes", value: `${participantIds.size}`, inline: true },
-    )
-    .setTimestamp()
-    .setFooter({ text: `${closedAtStr} • ${tenant.name || "Servidor"}` });
-  applyDrikaCover(logEmbed, tenant);
-
   // Build transcript and upload
   let components = [];
   let transcriptFallbackBuffer = null;
@@ -1031,7 +1016,17 @@ async function sendTicketLog(client, ticket, closedByUserId, closedByUsername, a
   }
 
   try {
-    const sendPayload = { embeds: [logEmbed], components };
+    const sendPayload = buildStatusCardPayload({
+      title: `${statusEmoji} Ticket - ${statusLabel}`,
+      detailLines: [
+        `**Ticket Owner:** <@${ticket.discord_user_id}> (\`@${ticket.discord_username || "unknown"}\`)`,
+        `**Ticket Name:** \`${ticketName}\``,
+        `**Closed By:** <@${closedByUserId}> (\`@${closedByUsername}\`)`,
+        `**📊 Mensagens:** \`${msgs.length}\` · **⏱️ Duração:** \`${durationStr}\` · **👥 Participantes:** \`${participantIds.size}\``,
+      ],
+      footer: `${closedAtStr} • ${tenant.name || "Servidor"}`,
+      components,
+    });
 
     // Não anexar o HTML bruto no Discord para evitar preview com código fonte
     if (transcriptFallbackBuffer && components.length === 0) {
@@ -1039,7 +1034,7 @@ async function sendTicketLog(client, ticket, closedByUserId, closedByUsername, a
       sendPayload.files = [new AttachmentBuilder(transcriptFallbackBuffer, { name: `transcript-${ticket.id.slice(0, 8)}.html` })];
     }
 
-    await logsCh.send(sendPayload);
+    await sendV2ViaChannel(logsCh, sendPayload);
     console.log(`[sendTicketLog] Log sent successfully to ${logsChannelId} (hasButton: ${components.length > 0}, hasFile: ${!!sendPayload.files})`);
   } catch (sendErr) {
     console.error(`[sendTicketLog] Failed to send log: ${sendErr.message}`);
