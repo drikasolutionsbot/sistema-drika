@@ -298,6 +298,27 @@ const AutomationsPage = () => {
     if (!def) return;
     const config: Record<string, any> = {};
     def.configFields.forEach((f) => { config[f.key] = ""; });
+
+    if (formTrigger === "order_paid") {
+      if (type === "send_message") {
+        config.message = "✅ **Pagamento Confirmado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+      } else if (type === "send_dm") {
+        config.message = "✅ Olá {user}! Seu pagamento do pedido **#{order_number}** ({product}) no valor de **{total}** foi confirmado!";
+      } else if (type === "send_embed") {
+        config.title = "✅ Pagamento Confirmado";
+        config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+      }
+    } else if (formTrigger === "order_created") {
+      if (type === "send_message") {
+        config.message = "🛒 **Novo Pedido Criado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+      } else if (type === "send_dm") {
+        config.message = "🛒 Olá {user}! Seu pedido **#{order_number}** ({product}) foi criado. Aguardando pagamento de **{total}**.";
+      } else if (type === "send_embed") {
+        config.title = "🛒 Novo Pedido Criado";
+        config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+      }
+    }
+
     setFormActions([...formActions, { type, config }]);
   };
 
