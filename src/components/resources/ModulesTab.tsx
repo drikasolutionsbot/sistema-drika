@@ -94,12 +94,20 @@ export const ModulesTab = () => {
   }, [tenantId, loadModules]);
 
   const toggleModule = async (mod: BotModule) => {
+    const nextEnabled = !mod.enabled;
+    setModules((prev) =>
+      prev.map((m) => (m.id === mod.id ? { ...m, enabled: nextEnabled } : m))
+    );
     try {
-      const { error } = await supabase.functions.invoke("manage-bot-modules", {
-        body: { action: "update", tenant_id: tenantId, id: mod.id, enabled: !mod.enabled },
+      const { data, error } = await supabase.functions.invoke("manage-bot-modules", {
+        body: { action: "update", tenant_id: tenantId, id: mod.id, enabled: nextEnabled },
       });
       if (error) throw error;
+      if (data?.error) throw new Error(data.error);
     } catch (err: any) {
+      setModules((prev) =>
+        prev.map((m) => (m.id === mod.id ? { ...m, enabled: mod.enabled } : m))
+      );
       toast({ title: "Erro ao atualizar", description: err.message, variant: "destructive" });
     }
   };
