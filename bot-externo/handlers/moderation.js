@@ -1,5 +1,6 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, PermissionFlagsBits } = require("discord.js");
-const { applyDrikaCover } = require("../drikaTemplate");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits } = require("discord.js");
+const { sendInteractionV2 } = require("./webhookSender");
+const { buildStatusCardPayload } = require("./v2Containers");
 
 function isGuildAdminMember(member, guild, tenant) {
   if (!member) return false;
@@ -67,9 +68,6 @@ function buildCleanSummaryMessage(deletedCount, userId) {
   const ts = Math.floor(Date.now() / 1000);
   const countText = deletedCount === 1 ? "1 mensagem excluída" : `${deletedCount} mensagens excluídas`;
   const actorText = userId ? `pelo <@${userId}>` : "automaticamente";
-  const embed = new EmbedBuilder()
-    .setDescription(`O canal teve **${countText}** ${actorText} <t:${ts}:f>`)
-    .setColor(0x2b2d31);
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -78,11 +76,12 @@ function buildCleanSummaryMessage(deletedCount, userId) {
       .setStyle(ButtonStyle.Secondary)
   );
 
-  return {
-    embeds: [embed],
+  return buildStatusCardPayload({
+    title: "🧹 Limpeza Concluída",
+    description: `O canal teve **${countText}** ${actorText} <t:${ts}:f>`,
     components: [row],
     allowedMentions: { parse: [] },
-  };
+  });
 }
 
 // ── /clear & /limpar & Limpeza Manual (Somente Administradores) ──
@@ -173,11 +172,17 @@ async function handleBan(interaction, tenant) {
 
   try {
     await interaction.guild.members.ban(targetUser, { reason, deleteMessageSeconds: 604800 });
-    const embed = new EmbedBuilder().setTitle("🔨 Usuário Banido").setDescription(`<@${targetUser.id}> foi banido por <@${interaction.user.id}>.`).addFields({ name: "Motivo", value: reason }).setColor(0xFF69B4).setTimestamp();
-    applyDrikaCover(embed, tenant);
-    await interaction.editReply({
-      embeds: [embed],
-    });
+    await sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({
+        title: "🔨 Usuário Banido",
+        description: `<@${targetUser.id}> foi banido por <@${interaction.user.id}>.`,
+        detailLines: [`**Motivo:** ${reason}`],
+        ephemeral: true,
+      }),
+      { ephemeral: true }
+    );
   } catch {
     await interaction.editReply({ content: "❌ Erro ao banir o usuário." });
   }
@@ -197,11 +202,17 @@ async function handleKick(interaction, tenant) {
 
   try {
     await interaction.guild.members.kick(targetUser, reason);
-    const embed = new EmbedBuilder().setTitle("👢 Usuário Expulso").setDescription(`<@${targetUser.id}> foi expulso por <@${interaction.user.id}>.`).addFields({ name: "Motivo", value: reason }).setColor(0xFF69B4).setTimestamp();
-    applyDrikaCover(embed, tenant);
-    await interaction.editReply({
-      embeds: [embed],
-    });
+    await sendInteractionV2(
+      interaction,
+      "editReply",
+      buildStatusCardPayload({
+        title: "👢 Usuário Expulso",
+        description: `<@${targetUser.id}> foi expulso por <@${interaction.user.id}>.`,
+        detailLines: [`**Motivo:** ${reason}`],
+        ephemeral: true,
+      }),
+      { ephemeral: true }
+    );
   } catch {
     await interaction.editReply({ content: "❌ Erro ao expulsar o usuário." });
   }

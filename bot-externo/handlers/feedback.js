@@ -1,5 +1,7 @@
 const { supabase } = require("../supabase");
 const { tr, trf, resolveOrderLang } = require("../i18n");
+const { sendV2ViaChannel } = require("./webhookSender");
+const { buildStatusCardPayload } = require("./v2Containers");
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -132,23 +134,24 @@ async function submitFeedback(interaction, orderId, rating) {
     const targetChannel = sc?.feedback_channel_id || fallbackFeedback || sc?.logs_channel_id;
     if (targetChannel) {
       const stars = "⭐".repeat(r) + "☆".repeat(5 - r);
-      const color = r >= 4 ? 0x57F287 : r === 3 ? 0xFEE75C : 0xED4245;
-
-      const embed = new EmbedBuilder()
-        .setTitle(tr(L, "feedback_log_title"))
-        .setDescription(trf(L, "feedback_log_desc", { user_id: interaction.user.id, order_number: order.order_number }))
-        .setColor(color)
-        .addFields(
-          { name: `**${tr(L, "rating_label")}**`, value: `${stars} (${r}/5)`, inline: true },
-          { name: `**${tr(L, "product_label")}**`, value: `\`${order.product_name}\``, inline: true },
-          { name: `**${tr(L, "order_id_label")}**`, value: `\`${order.id}\``, inline: false },
-        )
-        .setTimestamp(new Date());
-
-      if (comment) embed.addFields({ name: `**${tr(L, "comment_label")}**`, value: comment, inline: false });
+      const detailLines = [
+        `**${tr(L, "rating_label")}:** ${stars} (${r}/5)`,
+        `**${tr(L, "product_label")}:** \`${order.product_name}\``,
+        `**${tr(L, "order_id_label")}:** \`${order.id}\``,
+      ];
+      if (comment) detailLines.push(`**${tr(L, "comment_label")}:** ${comment}`);
 
       const channel = await interaction.client.channels.fetch(targetChannel).catch(() => null);
-      if (channel) await channel.send({ embeds: [embed] });
+      if (channel) {
+        await sendV2ViaChannel(
+          channel,
+          buildStatusCardPayload({
+            title: tr(L, "feedback_log_title"),
+            description: trf(L, "feedback_log_desc", { user_id: interaction.user.id, order_number: order.order_number }),
+            detailLines,
+          })
+        );
+      }
     }
   } catch (e) {
     console.error("Failed to post feedback:", e);

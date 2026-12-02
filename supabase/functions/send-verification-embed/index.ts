@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { formatCdnUrl } from "../_shared/utils.ts";
+import { buildStatusCardPayload } from "../_shared/v2-containers.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,18 +55,9 @@ Deno.serve(async (req) => {
       });
     }
 
-    const colorInt = parseInt((embed_color || "#2B2D31").replace("#", ""), 16);
     // Banner/capa só é enviado quando preenchido explicitamente pelo usuário na Verificação
     const rawImg = typeof image_url === "string" ? image_url.trim() : "";
     const safeImageUrl = rawImg && rawImg.startsWith("http") ? formatCdnUrl(rawImg) : null;
-
-    const embed: any = {
-      title: title || "👑 Verificação",
-      description: description || "Clique no botão abaixo para se verificar em nosso servidor.\nA verificação é necessária para liberar acesso aos canais.",
-      color: colorInt,
-    };
-
-    if (safeImageUrl) embed.image = { url: safeImageUrl };
 
     const rawLabel = button_label || "Verificar";
     const { emoji: btnEmoji, cleanLabel: btnLabel, isCustom, customId, customName, animated } = parseEmojiFromLabel(rawLabel);
@@ -87,15 +79,17 @@ Deno.serve(async (req) => {
       }
     }
 
-    const payload: any = {
-      embeds: [embed],
+    const payload = buildStatusCardPayload({
+      title: title || "👑 Verificação",
+      description: description || "Clique no botão abaixo para se verificar em nosso servidor.\nA verificação é necessária para liberar acesso aos canais.",
+      imageUrl: safeImageUrl,
       components: [
         {
           type: 1,
           components: [verifyButton],
         },
       ],
-    };
+    });
 
     const res = await fetch(`https://discord.com/api/v10/channels/${channel_id}/messages`, {
       method: "POST",
