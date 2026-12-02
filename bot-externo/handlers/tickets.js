@@ -526,7 +526,7 @@ async function handleRemindTicket(interaction, tenant, ticketId) {
     });
   } catch {}
 
-  await interaction.channel.send({ content: `🔔 <@${ticket.discord_user_id}>, este é um lembrete sobre seu ticket! Por favor, verifique se há atualizações pendentes.` });
+  await interaction.channel.send({ content: `<:lembrar:1521188814498959481> <@${ticket.discord_user_id}>, este é um lembrete sobre seu ticket! Por favor, verifique se há atualizações pendentes.` });
   await interaction.editReply({ content: `✅ Lembrete enviado para <@${ticket.discord_user_id}>!` });
 }
 
