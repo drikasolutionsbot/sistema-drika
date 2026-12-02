@@ -6,7 +6,8 @@ const {
   getStoreConfig, createTicket, getOpenTickets, closeTicket,
   getTicketById, supabase, applyCdn
 } = require("../supabase");
-const { sendWithIdentity } = require("./webhookSender");
+const { sendWithIdentity, sendV2ViaChannel } = require("./webhookSender");
+const { buildStatusCardPayload } = require("./v2Containers");
 const { applyDrikaCover } = require("../drikaTemplate");
 
 // ── Check staff permission ──
@@ -193,20 +194,8 @@ async function openTicket(interaction, tenant, targetChannelId = null) {
     discord_channel_id: ticketChannel.id, status: "open",
   });
 
-  const embedColor = parseInt((storeConfig?.ticket_embed_color || storeConfig?.embed_color || "#5865F2").replace("#", ""), 16);
-
   const styleMap = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger, glass: ButtonStyle.Secondary };
   const btnStyle = styleMap[storeConfig?.ticket_embed_button_style || "glass"] || ButtonStyle.Secondary;
-
-  const welcomeEmbed = new EmbedBuilder()
-    .setTitle("🎫 Ticket de Suporte")
-    .setDescription(`<@${userId}>\nSeu ticket foi criado com sucesso!\nAguarde atendimento da nossa equipe.`)
-    .setColor(embedColor)
-    .setTimestamp();
-
-  if (storeConfig?.ticket_embed_footer) welcomeEmbed.setFooter({ text: storeConfig.ticket_embed_footer });
-  if (storeConfig?.ticket_embed_thumbnail_url) welcomeEmbed.setThumbnail(applyCdn(storeConfig.ticket_embed_thumbnail_url));
-  if (storeConfig?.ticket_embed_image_url) welcomeEmbed.setImage(applyCdn(storeConfig.ticket_embed_image_url));
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`ticket_remind_${ticket.id}`).setLabel("Lembrar").setStyle(btnStyle).setEmoji("1521188814498959481"),
@@ -234,13 +223,23 @@ async function openTicket(interaction, tenant, targetChannelId = null) {
     }
   }
 
-  const welcomePayload = {
-    embeds: [welcomeEmbed], components: [row1, row2],
-  };
+  const welcomePayload = buildStatusCardPayload({
+    title: "🎫 Ticket de Suporte",
+    description: `<@${userId}>\nSeu ticket foi criado com sucesso!\nAguarde atendimento da nossa equipe.`,
+    thumbnailUrl: storeConfig?.ticket_embed_thumbnail_url ? applyCdn(storeConfig.ticket_embed_thumbnail_url) : null,
+    imageUrl: storeConfig?.ticket_embed_image_url ? applyCdn(storeConfig.ticket_embed_image_url) : null,
+    footer: storeConfig?.ticket_embed_footer || null,
+    components: [row1, row2],
+  });
 
-  const welcomeMsg = await ticketChannel.send(welcomePayload);
+  const welcomeMsg = await sendV2ViaChannel(ticketChannel, welcomePayload);
 
-  try { await welcomeMsg.pin(); } catch {}
+  try {
+    if (welcomeMsg?.id) {
+      const fetchedMsg = await ticketChannel.messages.fetch(welcomeMsg.id).catch(() => null);
+      if (fetchedMsg) await fetchedMsg.pin();
+    }
+  } catch {}
 
   // Apagar mensagem de pin do sistema do Discord, se houver
   setTimeout(async () => {
@@ -322,18 +321,7 @@ async function openTicketCategory(interaction, tenant, categoryId) {
       discord_channel_id: ticketChannel.id, status: 'open', product_name: topicName, topic_name: topicName
     });
 
-    const embedColor = parseInt((storeConfig?.ticket_embed_color || storeConfig?.embed_color || '#5865F2').replace('#', ''), 16);
     const btnStyle = 2; // Secondary
-
-    const welcomeEmbed = new EmbedBuilder()
-      .setTitle(`${category.emoji || '🎫'} Ticket de Suporte`)
-      .setDescription(`**Tipo:** ${topicName}\n\n<@${userId}>\nSeu ticket foi criado com sucesso!\nAguarde atendimento da nossa equipe.`)
-      .setColor(embedColor)
-      .setTimestamp();
-
-    if (storeConfig?.ticket_embed_footer) welcomeEmbed.setFooter({ text: storeConfig.ticket_embed_footer });
-    if (storeConfig?.ticket_embed_thumbnail_url) welcomeEmbed.setThumbnail(applyCdn(storeConfig.ticket_embed_thumbnail_url));
-    if (storeConfig?.ticket_embed_image_url) welcomeEmbed.setImage(applyCdn(storeConfig.ticket_embed_image_url));
 
     const row1 = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`ticket_remind_${ticket.id}`).setLabel('Lembrar').setStyle(btnStyle).setEmoji('1521188814498959481'),
@@ -352,7 +340,18 @@ async function openTicketCategory(interaction, tenant, categoryId) {
       ticketChannel.send({ content: ghostContent }).then(m => setTimeout(() => m.delete().catch(() => {}), 1500)).catch(() => {});
     }
 
-    await ticketChannel.send({ embeds: [welcomeEmbed], components: [row1, row2] });
+    await sendV2ViaChannel(
+      ticketChannel,
+      buildStatusCardPayload({
+        title: `${category.emoji || '🎫'} Ticket de Suporte`,
+        subtitle: `Tipo: ${topicName}`,
+        description: `<@${userId}>\nSeu ticket foi criado com sucesso!\nAguarde atendimento da nossa equipe.`,
+        thumbnailUrl: storeConfig?.ticket_embed_thumbnail_url ? applyCdn(storeConfig.ticket_embed_thumbnail_url) : null,
+        imageUrl: storeConfig?.ticket_embed_image_url ? applyCdn(storeConfig.ticket_embed_image_url) : null,
+        footer: storeConfig?.ticket_embed_footer || null,
+        components: [row1, row2],
+      })
+    );
 
     await interaction.editReply({
       content: `✅ Ticket criado! Acesse <#${ticketChannel.id}>`
