@@ -38,6 +38,7 @@ const formatMoney = (cents: number, currency: string | null = "BRL") => {
 async function authorizeDeliveryCaller(
   req: Request,
   supabase: any,
+  supabaseUrl: string,
   serviceRoleKey: string,
   tenantId: string,
   bodyToken?: string | null
@@ -49,6 +50,17 @@ async function authorizeDeliveryCaller(
   // 1. Internal service_role calls (edge functions, webhooks, polling)
   if (serviceRoleKey && (rawToken === serviceRoleKey || apiKeyHeader === serviceRoleKey)) {
     return true;
+  }
+
+  // 1b. Accept alternate project secret keys (e.g. sb_secret_... vs legacy service_role JWT)
+  const candidateSecret = rawToken || apiKeyHeader;
+  if (candidateSecret && (candidateSecret.startsWith("sb_secret_") || candidateSecret.includes("."))) {
+    try {
+      const adminCheck = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1`, {
+        headers: { apikey: candidateSecret, Authorization: `Bearer ${candidateSecret}` },
+      });
+      if (adminCheck.ok) return true;
+    } catch {}
   }
 
   // 2. Dashboard login via store access token
@@ -121,8 +133,9 @@ serve(async (req) => {
       throw new Error("Order not found");
     }
 
-    const authorized = await authorizeDeliveryCaller(req, supabase, serviceRoleKey, tenant_id, access_token);
+    const authorized = await authorizeDeliveryCaller(req, supabase, supabaseUrl, serviceRoleKey, tenant_id, access_token);
     if (!authorized) {
+      console.error("[DELIVER] Unauthorized caller for order:", order_id);
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -340,6 +353,8 @@ serve(async (req) => {
       if (dmRes.ok) {
         const dm = await dmRes.json();
         dmChannelId = dm.id;
+      } else {
+        console.error("[DELIVER] Failed to open DM channel:", dmRes.status, await dmRes.text().catch(() => ""));
       }
     } catch (e) {
       console.error("Failed to open DM channel:", e);
@@ -354,7 +369,7 @@ serve(async (req) => {
         : order.payment_provider || "PIX";
 
       const dmTimeLabel = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-      await fetch(`${DISCORD_API}/channels/${dmChannelId}/messages`, {
+      const dmConfirmRes = await fetch(`${DISCORD_API}/channels/${dmChannelId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -370,6 +385,9 @@ serve(async (req) => {
           })
         ),
       });
+      if (!dmConfirmRes.ok) {
+        console.error("[DELIVER] DM confirmation card failed:", dmConfirmRes.status, await dmConfirmRes.text().catch(() => ""));
+      }
 
       // 6b. Send stock content + .txt file (auto-delivery)
       if (isAutoDelivery && stockItems.length > 0) {
