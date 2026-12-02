@@ -477,11 +477,19 @@ async function triggerAutomation(tenantId, triggerType, triggerData) {
 // ── Deliver Order (via edge function) ──
 async function deliverOrder(orderId, tenantId) {
   try {
-    await fetch(`${process.env.SUPABASE_URL}/functions/v1/deliver-order`, {
+    const res = await fetch(`${process.env.SUPABASE_URL}/functions/v1/deliver-order`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+        apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+      },
       body: JSON.stringify({ order_id: orderId, tenant_id: tenantId }),
     });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      console.error(`Deliver order HTTP ${res.status} (${orderId}):`, errText);
+    }
   } catch (e) { console.error("Deliver order error:", e.message); }
 }
 

@@ -1186,6 +1186,7 @@ async function approveOrder(interaction, tenant, orderId) {
   );
 
   // Log: Pedido aprovado
+  const buyerUser = await interaction.client.users.fetch(order.discord_user_id).catch(() => null);
   await sendLog(interaction.guild, tenant, {
     title: "✅ Pedido aprovado",
     description: `Pedido **#${order.order_number}** aprovado por <@${interaction.user.id}>.`,
@@ -1195,6 +1196,11 @@ async function approveOrder(interaction, tenant, orderId) {
       { name: "**ID do Pedido**", value: `\`${order.id}\``, inline: false },
       { name: "**Comprador**", value: `<@${order.discord_user_id}>`, inline: false },
     ],
+    user: buyerUser || interaction.user,
+    order,
+    productName: order.product_name,
+    totalCents: order.total_cents,
+    labelTotal: "VALOR PAGO",
   });
 }
 
