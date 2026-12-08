@@ -78,6 +78,7 @@ const protectionHandler = require("./events/protection");
 const verificationHandler = require("./handlers/verification");
 const inviteCreateHandler = require("./events/inviteCreate");
 const inviteDeleteHandler = require("./events/inviteDelete");
+const messageAutomationsHandler = require("./events/messageAutomations");
 
 // â”€â”€ Status polling â”€â”€
 let lastAppliedStatus = null;
@@ -252,6 +253,7 @@ function attachGatewayLifecycleHandlers(botClient) {
       return;
     }
     runtimeInitialized = true;
+    messageAutomationsHandler.initMessageAutomationsWatcher();
 
     // Watchdog: reinicia o processo se o Discord Gateway permanecer offline/zumbificado por >2 min
     setInterval(() => {
@@ -707,6 +709,12 @@ function attachGuildEventHandlers(botClient) {
   });
 
   botClient.on(Events.MessageCreate, async (message) => {
+    try {
+      await messageAutomationsHandler.onMessageCreated(botClient, message, resolveTenant);
+    } catch (err) {
+      console.error("Erro na automação (message):", err?.message || err);
+    }
+
     if (botClient.hasMessageContentIntent === false) return;
     try {
       if (!message.author?.bot && message.guild && /^[!.](?:clear|limpar)(?:\s+\d+)?$/i.test((message.content || "").trim())) {

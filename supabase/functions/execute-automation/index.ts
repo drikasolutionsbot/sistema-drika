@@ -50,6 +50,10 @@ Deno.serve(async (req) => {
 
     for (const auto of automations) {
       try {
+        if (!matchesTriggerConfig(auto, trigger_type, trigger_data)) {
+          continue;
+        }
+
         // 3. Check conditions
         const conditionsMet = await checkConditions(auto.conditions || [], trigger_data, botToken, guildId);
         if (!conditionsMet) {
@@ -113,6 +117,26 @@ async function logExecution(
   });
 }
 
+// ─── Trigger Config Matcher ────────────────────────────
+function matchesTriggerConfig(auto: any, triggerType: string, triggerData: any): boolean {
+  const cfg = auto?.trigger_config || {};
+
+  if (triggerType === "message_created") {
+    const targetChannelId = cfg.channel_id ? String(cfg.channel_id).trim() : "";
+    const eventChannelId = triggerData?.channel_id ? String(triggerData.channel_id).trim() : "";
+    if (targetChannelId && targetChannelId !== eventChannelId) {
+      return false;
+    }
+
+    const authorFilter = cfg.author_filter || "all";
+    const isBotOrWebhook = Boolean(triggerData?.is_bot || triggerData?.is_webhook);
+    if (authorFilter === "humans_only" && isBotOrWebhook) return false;
+    if (authorFilter === "bots_only" && !isBotOrWebhook) return false;
+  }
+
+  return true;
+}
+
 // ─── Condition Checker ─────────────────────────────────
 async function checkConditions(
   conditions: any[], triggerData: any, botToken: string, guildId: string | null
@@ -172,16 +196,27 @@ async function executeAction(
   const username = triggerData?.discord_username || "usuário";
 
   // Replace variables in text
+  const messageLink = triggerData?.message_url ||
+    (guildId && triggerData?.channel_id && triggerData?.message_id
+      ? `https://discord.com/channels/${guildId}/${triggerData.channel_id}/${triggerData.message_id}`
+      : "");
+  const formattedTotal = triggerData?.total_cents !== undefined && triggerData?.total_cents !== null
+    ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(triggerData.total_cents) / 100)
+    : (triggerData?.total || "");
+
   const replaceVars = (text: string, extraVars?: Record<string, string>): string => {
     if (!text) return text;
     let result = text
-      .replace(/\{user\}/g, userId ? `<@${userId}>` : username)
+      .replace(/\{user\}/g, userId && !triggerData?.is_webhook ? `<@${userId}>` : username)
       .replace(/\{username\}/g, username)
       .replace(/\{server\}/g, tenant?.name || "servidor")
       .replace(/\{member_count\}/g, triggerData?.member_count?.toString() || "?")
       .replace(/\{product\}/g, triggerData?.product_name || "")
       .replace(/\{order\}/g, triggerData?.order_number ? `#${triggerData.order_number}` : "")
-      .replace(/\{channel\}/g, triggerData?.channel_id ? `<#${triggerData.channel_id}>` : "");
+      .replace(/\{order_number\}/g, triggerData?.order_number ? `${triggerData.order_number}` : "")
+      .replace(/\{total\}/g, formattedTotal)
+      .replace(/\{channel\}/g, triggerData?.channel_id ? `<#${triggerData.channel_id}>` : "")
+      .replace(/\{message_link\}/g, messageLink);
     if (extraVars) {
       for (const [k, v] of Object.entries(extraVars)) {
         result = result.replace(new RegExp(`\\{${k}\\}`, "g"), v);
@@ -193,8 +228,9 @@ async function executeAction(
   switch (action.type) {
     case "send_message": {
       const channelId = config.channel_id;
-      if (!channelId || !config.content) return "skip: missing config";
-      const content = replaceVars(config.content);
+      const rawContent = config.content || config.message;
+      if (!channelId || !rawContent) return "skip: missing config";
+      const content = replaceVars(rawContent);
       const res = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
@@ -223,7 +259,8 @@ async function executeAction(
     }
 
     case "send_dm": {
-      if (!userId || !config.content) return "skip: missing config";
+      const rawContent = config.content || config.message;
+      if (!userId || !rawContent || triggerData?.is_webhook) return "skip: missing config or webhook";
       const dmRes = await fetch(`${DISCORD_API}/users/@me/channels`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },
@@ -231,7 +268,7 @@ async function executeAction(
       });
       if (!dmRes.ok) return `dm_fail: ${dmRes.status}`;
       const dm = await dmRes.json();
-      const content = replaceVars(config.content);
+      const content = replaceVars(rawContent);
       const res = await fetch(`${DISCORD_API}/channels/${dm.id}/messages`, {
         method: "POST",
         headers: { Authorization: `Bot ${botToken}`, "Content-Type": "application/json" },

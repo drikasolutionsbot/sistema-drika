@@ -105,23 +105,45 @@ const TRIGGERS: TriggerDef[] = [
   { key: "order_created", label: "Pedido Criado", description: "Quando um novo pedido é criado na loja", icon: Tag, color: "text-yellow-400 bg-yellow-500/10", category: "Loja", auto: true, configFields: [] },
   { key: "order_paid", label: "Pagamento Confirmado", description: "Quando um pedido é pago", icon: Award, color: "text-emerald-400 bg-emerald-500/10", category: "Loja", auto: true, configFields: [] },
   { key: "ticket_created", label: "Ticket Criado", description: "Quando um ticket de suporte é aberto", icon: Bell, color: "text-blue-400 bg-blue-500/10", category: "Suporte", auto: true, configFields: [] },
+  {
+    key: "message_created",
+    label: "Mensagem no Canal",
+    description: "Quando uma mensagem é enviada em um canal específico",
+    icon: MessageSquare,
+    color: "text-purple-400 bg-purple-500/10",
+    category: "Servidor",
+    auto: true,
+    configFields: [
+      { key: "channel_id", label: "Canal Monitorado *", type: "channel" },
+      {
+        key: "author_filter",
+        label: "Quem pode disparar",
+        type: "select",
+        options: [
+          { value: "all", label: "Qualquer mensagem (usuários, bots e webhooks)" },
+          { value: "humans_only", label: "Apenas membros (ignorar bots/webhooks)" },
+          { value: "bots_only", label: "Apenas bots e webhooks" },
+        ],
+      },
+    ],
+  },
 ];
 
 const ACTIONS: ActionDef[] = [
   { key: "send_message", label: "Enviar Mensagem", description: "Envia uma mensagem de texto em um canal", icon: Send, color: "text-blue-400 bg-blue-500/10", configFields: [
     { key: "channel_id", label: "Canal", type: "channel" },
-    { key: "content", label: "Mensagem", type: "textarea", placeholder: "Use {user}, {server}, {member_count} como variáveis" },
+    { key: "content", label: "Mensagem", type: "textarea", placeholder: "Use {user}, {channel}, {server}, {member_count} como variáveis" },
   ]},
   { key: "send_embed", label: "Enviar Embed", description: "Envia um embed rico em um canal", icon: Image, color: "text-indigo-400 bg-indigo-500/10", configFields: [
     { key: "channel_id", label: "Canal", type: "channel" },
     { key: "title", label: "Título", type: "text", placeholder: "Título do embed" },
-    { key: "description", label: "Descrição", type: "textarea", placeholder: "Conteúdo do embed. Use {user}, {server}" },
+    { key: "description", label: "Descrição", type: "textarea", placeholder: "Conteúdo do embed. Use {user}, {channel}, {server}" },
     { key: "color", label: "Cor (hex)", type: "text", placeholder: "#5865F2" },
     { key: "thumbnail_url", label: "Thumbnail URL (opcional)", type: "text", placeholder: "https://..." },
     { key: "image_url", label: "Imagem URL (opcional)", type: "text", placeholder: "https://..." },
   ]},
   { key: "send_dm", label: "Enviar DM", description: "Envia uma mensagem direta ao usuário", icon: MessageSquare, color: "text-purple-400 bg-purple-500/10", configFields: [
-    { key: "content", label: "Mensagem", type: "textarea", placeholder: "Use {user}, {server} como variáveis" },
+    { key: "content", label: "Mensagem", type: "textarea", placeholder: "Use {user}, {channel}, {server} como variáveis" },
   ]},
   { key: "add_role", label: "Adicionar Cargo", description: "Adiciona um cargo ao membro", icon: ShieldCheck, color: "text-emerald-400 bg-emerald-500/10", configFields: [
     { key: "role_id", label: "Cargo", type: "role" },
@@ -253,12 +275,17 @@ const AutomationsPage = () => {
 
   const openEdit = (auto: Automation) => {
     setEditing(auto); setFormName(auto.name); setFormTrigger(auto.trigger_type);
-    setFormTriggerConfig(auto.trigger_config); setFormActions(auto.actions);
-    setFormConditions(auto.conditions); setFormStep(0); setDialogOpen(true);
+    setFormTriggerConfig(auto.trigger_config || {});
+    setFormActions((auto.actions || []).map((a) => ({
+      ...a,
+      config: a.config?.content !== undefined ? a.config : { ...a.config, content: a.config?.message || "" },
+    })));
+    setFormConditions(auto.conditions || []); setFormStep(0); setDialogOpen(true);
   };
 
   const saveAutomation = async () => {
     if (!formName.trim() || !formTrigger) { toast.error("Nome e gatilho são obrigatórios"); return; }
+    if (formTrigger === "message_created" && !formTriggerConfig.channel_id) { toast.error("Selecione o canal monitorado"); return; }
     if (formActions.length === 0) { toast.error("Adicione pelo menos uma ação"); return; }
     setSaving(true);
     try {
@@ -301,27 +328,45 @@ const AutomationsPage = () => {
 
     if (formTrigger === "order_paid") {
       if (type === "send_message") {
-        config.message = "✅ **Pagamento Confirmado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+        config.content = "✅ **Pagamento Confirmado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       } else if (type === "send_dm") {
-        config.message = "✅ Olá {user}! Seu pagamento do pedido **#{order_number}** ({product}) no valor de **{total}** foi confirmado!";
+        config.content = "✅ Olá {user}! Seu pagamento do pedido **#{order_number}** ({product}) no valor de **{total}** foi confirmado!";
       } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "✅ Pagamento Confirmado";
         config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       }
     } else if (formTrigger === "order_created") {
       if (type === "send_message") {
-        config.message = "🛒 **Novo Pedido Criado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
+        config.content = "🛒 **Novo Pedido Criado!**\nCliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       } else if (type === "send_dm") {
-        config.message = "🛒 Olá {user}! Seu pedido **#{order_number}** ({product}) foi criado. Aguardando pagamento de **{total}**.";
+        config.content = "🛒 Olá {user}! Seu pedido **#{order_number}** ({product}) foi criado. Aguardando pagamento de **{total}**.";
       } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "🛒 Novo Pedido Criado";
         config.description = "Cliente: {user}\nProduto: **{product}**\nPedido: `#{order_number}` · Total: **{total}**";
       }
+    } else if (formTrigger === "ticket_created") {
+      if (type === "send_message") {
+        config.content = "🎫 **Novo Ticket Aberto!**\nUsuário: {user}\nCanal: {channel}";
+      } else if (type === "send_dm") {
+        config.content = "🎫 Olá {user}! Seu ticket em **{server}** foi aberto com sucesso.";
+      } else if (type === "send_embed" || type === "send_announcement") {
+        config.title = "🎫 Novo Ticket Aberto";
+        config.description = "Usuário: {user}\nCanal: {channel}";
+      }
+    } else if (formTrigger === "message_created") {
+      if (type === "send_message") {
+        config.content = "🔔 **Nova mensagem detectada em {channel}!**\nAutor: {user}\nLink: {message_link}";
+      } else if (type === "send_dm") {
+        config.content = "🔔 Olá {user}! Uma nova mensagem foi enviada no canal {channel} em **{server}**.";
+      } else if (type === "send_embed" || type === "send_announcement") {
+        config.title = "🔔 Nova Mensagem no Canal";
+        config.description = "Uma nova mensagem foi enviada em {channel} por {user}.\n[Ir para mensagem]({message_link})";
+      }
     } else {
       if (type === "send_message") {
-        config.message = "👋 Olá {user}! Bem-vindo(a) ao **{server}**! Agora somos **{member_count}** membros.";
+        config.content = "👋 Olá {user}! Mensagem automática do servidor **{server}**.";
       } else if (type === "send_dm") {
-        config.message = "👋 Olá {user}! Mensagem automática do servidor **{server}**.";
+        config.content = "👋 Olá {user}! Mensagem automática do servidor **{server}**.";
       } else if (type === "send_embed" || type === "send_announcement") {
         config.title = "⚡ Notificação Automática";
         config.description = "Usuário: {user}\nServidor: **{server}** ({member_count} membros)";
@@ -398,6 +443,18 @@ const AutomationsPage = () => {
         </Select>
       );
     }
+    if (f.type === "select" && f.options) {
+      return (
+        <Select value={value || f.options[0]?.value || ""} onValueChange={onChange}>
+          <SelectTrigger><SelectValue placeholder={f.placeholder || "Selecione..."} /></SelectTrigger>
+          <SelectContent>
+            {f.options.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    }
     if (f.type === "textarea") {
       return <Textarea value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} rows={2} />;
     }
@@ -444,6 +501,11 @@ const AutomationsPage = () => {
   const displayConfigValue = (key: string, value: string) => {
     if (key === "channel_id") return `#${channelName(value)}`;
     if (key === "role_id") return `@${roleName(value)}`;
+    if (key === "author_filter") {
+      if (value === "humans_only") return "Apenas membros";
+      if (value === "bots_only") return "Apenas bots e webhooks";
+      return "Qualquer mensagem";
+    }
     return String(value);
   };
 
@@ -701,7 +763,7 @@ const AutomationsPage = () => {
                   const TIcon = t.icon;
                   const selected = formTrigger === t.key;
                   return (
-                    <button key={t.key} onClick={() => { setFormTrigger(t.key); setFormTriggerConfig({}); }}
+                    <button key={t.key} onClick={() => { setFormTrigger(t.key); setFormTriggerConfig(t.key === "message_created" ? { author_filter: "all" } : {}); }}
                       className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-all ${selected ? "border-primary bg-primary/5" : "border-border hover:border-primary/30"}`}
                     >
                       <div className={`rounded-lg p-2 ${t.color}`}><TIcon className="h-4 w-4"/></div>
@@ -825,7 +887,18 @@ const AutomationsPage = () => {
           <DialogFooter className="flex-col sm:flex-row gap-2">
             {formStep > 0 && <Button variant="outline" onClick={() => setFormStep(formStep - 1)}>Voltar</Button>}
             {formStep < 2 ? (
-              <Button onClick={() => setFormStep(formStep + 1)} disabled={formStep === 0 && !formTrigger}>Próximo</Button>
+              <Button
+                onClick={() => {
+                  if (formStep === 0 && formTrigger === "message_created" && !formTriggerConfig.channel_id) {
+                    toast.error("Selecione o canal monitorado");
+                    return;
+                  }
+                  setFormStep(formStep + 1);
+                }}
+                disabled={formStep === 0 && !formTrigger}
+              >
+                Próximo
+              </Button>
             ) : (
               <Button onClick={saveAutomation} disabled={saving}>{saving ? "Salvando..." : editing ? "Atualizar" : "Criar Automação"}</Button>
             )}

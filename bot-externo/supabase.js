@@ -466,11 +466,19 @@ async function getActivePaymentProvider(tenantId) {
 // ── Automations ──
 async function triggerAutomation(tenantId, triggerType, triggerData) {
   try {
-    await fetch(`${process.env.SUPABASE_URL}/functions/v1/execute-automation`, {
+    const res = await fetch(`${process.env.SUPABASE_URL}/functions/v1/execute-automation`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}` },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+        apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+      },
       body: JSON.stringify({ tenant_id: tenantId, trigger_type: triggerType, trigger_data: triggerData }),
     });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      console.error(`Automation ${triggerType} HTTP ${res.status}:`, errText);
+    }
   } catch (e) { console.error(`Automation ${triggerType} failed:`, e.message); }
 }
 
