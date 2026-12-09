@@ -1,5 +1,6 @@
 import { Search, Plus, Package, Filter, MoreVertical, Copy, ArrowUp, ArrowDown, Infinity as InfinityIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -77,20 +78,23 @@ export const ProductList = ({
     .filter((p) => !selectedCategoryId || p.category_id === selectedCategoryId);
 
   return (
-    <div className="flex flex-col h-full border-r border-border">
+    <div className="flex flex-col lg:h-full lg:border-r lg:border-border">
       {/* Header */}
-      <div className="p-4 border-b border-border space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-0.5 h-5 bg-foreground rounded-full" />
-            <h3 className="text-sm font-semibold text-foreground">Lista de produtos</h3>
+      <div className="p-3.5 sm:p-4 border-b border-border space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-0.5 h-5 bg-foreground rounded-full shrink-0" />
+            <h3 className="text-sm font-semibold text-foreground truncate">Lista de produtos</h3>
           </div>
-          <button
+          <Button
+            type="button"
+            size="sm"
             onClick={onNewProduct}
-            className="flex items-center justify-center h-7 w-7 rounded-full border border-border hover:bg-muted transition-colors"
+            className="h-8 px-2.5 rounded-xl text-xs font-semibold gap-1.5 shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
-          </button>
+            <span>Adicionar</span>
+          </Button>
         </div>
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -145,7 +149,7 @@ export const ProductList = ({
                   key={product.id}
                   onClick={() => onSelect(product)}
                   className={cn(
-                    "w-full flex items-center gap-4 rounded-xl px-4 py-3 text-left transition-all duration-300 relative overflow-hidden group border",
+                    "w-full flex items-center gap-3 sm:gap-4 rounded-xl px-3 py-2.5 sm:px-4 sm:py-3 text-left transition-all duration-300 relative overflow-hidden group border",
                     selectedId === product.id
                       ? "bg-primary/20 border-primary/30 shadow-[0_0_20px_rgba(var(--primary),0.1)]"
                       : "bg-white/[0.02] border-white/5 hover:bg-white/[0.05] hover:border-white/10"
@@ -184,7 +188,7 @@ export const ProductList = ({
                   <div className="ml-auto flex items-center" onClick={(e) => e.stopPropagation()}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button className="h-8 w-8 inline-flex items-center justify-center rounded-md hover:bg-background/80 text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button className="h-8 w-8 inline-flex items-center justify-center rounded-md hover:bg-background/80 text-muted-foreground hover:text-foreground opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                           <MoreVertical className="h-4 w-4" />
                         </button>
                       </DropdownMenuTrigger>

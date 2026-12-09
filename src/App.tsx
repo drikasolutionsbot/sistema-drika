@@ -180,12 +180,14 @@ const AppRoutes = () => (
 
 import { ThemeProvider } from "next-themes";
 import { LanguageProvider } from "@/i18n/LanguageContext";
+import { AntiInspectGuard } from "@/components/security/AntiInspectGuard";
 
 const App = () => (
   <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
     <LanguageProvider>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
+          <AntiInspectGuard />
           <Toaster />
           <Sonner />
           <BrowserRouter>

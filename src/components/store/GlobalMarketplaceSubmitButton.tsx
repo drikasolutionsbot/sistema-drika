@@ -107,15 +107,16 @@ export const GlobalMarketplaceSubmitButton = ({ productId, productName, productP
       <Button
         variant="outline"
         size="sm"
-        className={`text-xs px-2 sm:px-3 ${c.cls}`}
+        className={`h-9 text-xs px-2.5 sm:px-3 ${c.cls}`}
         onClick={() => setOpen(true)}
       >
-        <c.icon className="h-3.5 w-3.5 sm:mr-1.5" />
+        <c.icon className="h-3.5 w-3.5 mr-1.5" />
         <span className="hidden sm:inline">{c.label}</span>
+        <span className="sm:hidden">Global</span>
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Globe className="h-5 w-5 text-primary" />
@@ -146,7 +147,7 @@ export const GlobalMarketplaceSubmitButton = ({ productId, productName, productP
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     A cada venda, o admin enviará 98% do valor manualmente para esta chave. Ela ficará visível apenas para a equipe Drika.
                   </p>
-                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-[110px_1fr] gap-2">
                     <Select value={pixKeyType} onValueChange={setPixKeyType}>
                       <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>

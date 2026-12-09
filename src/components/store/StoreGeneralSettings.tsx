@@ -153,17 +153,17 @@ const StoreGeneralSettings = () => {
   return (
     <div className="space-y-6">
       {hasDraft && (
-        <div className="flex items-center justify-between rounded-lg border border-yellow-500/30 bg-yellow-500/5 px-4 py-2.5">
-          <p className="text-sm text-yellow-400">📝 Você tem alterações não salvas (rascunho local).</p>
-          <Button variant="ghost" size="sm" onClick={discardDraft} className="text-yellow-400 hover:text-yellow-300 gap-1.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/5 px-3.5 sm:px-4 py-2.5">
+          <p className="text-xs sm:text-sm text-yellow-400">📝 Você tem alterações não salvas (rascunho local).</p>
+          <Button variant="ghost" size="sm" onClick={discardDraft} className="self-end sm:self-auto text-yellow-400 hover:text-yellow-300 gap-1.5">
             <Undo2 className="h-3.5 w-3.5" />
             Descartar
           </Button>
         </div>
       )}
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">Configure as opções gerais da sua loja</p>
-        <Button onClick={handleSave} disabled={saving} className="gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-xs sm:text-sm text-muted-foreground">Configure as opções gerais da sua loja</p>
+        <Button onClick={handleSave} disabled={saving} className="gap-2 w-full sm:w-auto">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
           Salvar
         </Button>

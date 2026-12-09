@@ -1,6 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Package, Loader2 } from "lucide-react";
+import { Package, Loader2, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import StoreGeneralSettings from "@/components/store/StoreGeneralSettings";
 import StoreCheckoutSettings from "@/components/store/StoreCheckoutSettings";
 import StoreCartSettings from "@/components/store/StoreCartSettings";
@@ -252,16 +253,26 @@ const StorePage = () => {
       <div className="space-y-4 sm:space-y-6 animate-fade-in relative z-0">
         <div className="relative rounded-2xl sm:rounded-[24px] overflow-hidden p-4 sm:p-6 pb-4 sm:pb-5 border border-white/10 bg-white/[0.03] backdrop-blur-2xl shadow-2xl">
           <div className="absolute inset-0 bg-gradient-to-r from-primary/10 via-transparent to-emerald-500/10" />
-          <div className="relative z-10 flex items-center gap-3 sm:gap-4">
-            <div className="flex h-11 w-11 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-xl sm:rounded-[18px] bg-primary/10 border border-primary/20 shadow-[0_0_20px_rgba(var(--primary),0.15)]">
-              <Package className="h-5 w-5 sm:h-7 sm:w-7 text-primary" />
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+              <div className="flex h-11 w-11 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-xl sm:rounded-[18px] bg-primary/10 border border-primary/20 shadow-[0_0_20px_rgba(var(--primary),0.15)]">
+                <Package className="h-5 w-5 sm:h-7 sm:w-7 text-primary" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-display text-xl sm:text-3xl font-bold tracking-tight text-white/95">Loja</h1>
+                <p className="text-xs sm:text-sm text-muted-foreground/80 font-medium truncate">
+                  Configure a loja da <strong>{tenant?.name || "..."}</strong>.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white/95">Loja</h1>
-              <p className="text-xs sm:text-sm text-muted-foreground/80 font-medium truncate">
-                Configure a loja da <strong>{tenant?.name || "..."}</strong>.
-              </p>
-            </div>
+            <Button
+              onClick={handleNewProduct}
+              size="sm"
+              className="w-full sm:w-auto gap-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Novo Produto
+            </Button>
           </div>
         </div>
 
@@ -273,24 +284,24 @@ const StorePage = () => {
           setSearchParams(sp, { replace: true });
         }}
       >
-        <div>
-          <TabsList className="bg-white/5 border border-white/10 backdrop-blur-md rounded-2xl flex flex-wrap sm:inline-flex gap-1 w-full sm:w-auto justify-start p-1.5 h-auto">
-            <TabsTrigger value="products" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Produtos</TabsTrigger>
-            <TabsTrigger value="categories" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Categorias</TabsTrigger>
-            <TabsTrigger value="general" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Geral</TabsTrigger>
-            <TabsTrigger value="cart" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Carrinho</TabsTrigger>
-            <TabsTrigger value="checkout" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Checkout</TabsTrigger>
-            <TabsTrigger value="coupons" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Cupons</TabsTrigger>
-            <TabsTrigger value="marketplace" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Marketplace</TabsTrigger>
+        <div className="overflow-x-auto scrollbar-none pb-1">
+          <TabsList className="bg-white/5 border border-white/10 backdrop-blur-md rounded-2xl inline-flex flex-nowrap sm:flex-wrap gap-1 w-max sm:w-auto justify-start p-1.5 h-auto">
+            <TabsTrigger value="products" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Produtos</TabsTrigger>
+            <TabsTrigger value="categories" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Categorias</TabsTrigger>
+            <TabsTrigger value="general" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Geral</TabsTrigger>
+            <TabsTrigger value="cart" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Carrinho</TabsTrigger>
+            <TabsTrigger value="checkout" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Checkout</TabsTrigger>
+            <TabsTrigger value="coupons" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Cupons</TabsTrigger>
+            <TabsTrigger value="marketplace" className="whitespace-nowrap shrink-0 rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Marketplace</TabsTrigger>
           </TabsList>
         </div>
 
         <TabsContent value="products" className="mt-4">
-          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl overflow-hidden min-h-[480px] lg:h-[calc(100vh-180px)] lg:min-h-[600px] shadow-2xl relative">
+          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl overflow-hidden lg:h-[calc(100vh-190px)] lg:min-h-[600px] shadow-2xl relative">
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary/10 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/3" />
-            <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] h-full relative z-10">
+            <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] lg:h-full relative z-10">
               {/* Em mobile, esconde a lista quando um produto está selecionado */}
-              <div className={selectedProduct ? "hidden lg:block h-full min-h-0 overflow-hidden" : "block h-full min-h-0 overflow-hidden"}>
+              <div className={selectedProduct ? "hidden lg:block lg:h-full min-h-0 lg:overflow-hidden" : "block lg:h-full min-h-0 lg:overflow-hidden"}>
                   <ProductList
                   products={products}
                   isLoading={isLoading}
@@ -310,7 +321,7 @@ const StorePage = () => {
                 />
               </div>
 
-              <div className="h-full min-h-0 overflow-hidden">
+              <div className={selectedProduct ? "block lg:h-full min-h-0 lg:overflow-hidden" : "hidden lg:block lg:h-full min-h-0 lg:overflow-hidden"}>
                 {selectedProduct ? (
                   <ProductDetail
                     key={selectedProduct.id}
@@ -337,7 +348,7 @@ const StorePage = () => {
         </TabsContent>
 
         <TabsContent value="categories" className="mt-4">
-          <div className="rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-3.5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary/10 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/3" />
             <div className="relative z-10">
               <CategoryManager
@@ -349,7 +360,7 @@ const StorePage = () => {
         </TabsContent>
 
         <TabsContent value="general" className="mt-4">
-          <div className="rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-3.5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary/10 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/3" />
             <div className="relative z-10">
               <StoreGeneralSettings />
@@ -364,7 +375,7 @@ const StorePage = () => {
         </TabsContent>
 
         <TabsContent value="checkout" className="mt-4">
-          <div className="rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-3.5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/3" />
             <div className="relative z-10">
               <StoreCheckoutSettings />
@@ -373,7 +384,7 @@ const StorePage = () => {
         </TabsContent>
 
         <TabsContent value="coupons" className="mt-4">
-          <div className="rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-6 shadow-2xl relative overflow-hidden">
+          <div className="rounded-2xl sm:rounded-[24px] border border-white/10 bg-white/[0.03] backdrop-blur-2xl p-3.5 sm:p-6 shadow-2xl relative overflow-hidden">
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary/10 rounded-full blur-3xl -z-10 translate-x-1/3 -translate-y-1/3" />
             <div className="relative z-10">
               <CouponsPage />

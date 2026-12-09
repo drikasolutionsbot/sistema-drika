@@ -222,17 +222,17 @@ const StoreCartSettings = () => {
 
       {/* Floating Save Bar */}
       {hasDraft && (
-        <div className="fixed bottom-0 left-0 right-0 p-4 z-50 flex justify-center animate-in slide-in-from-bottom-5">
-          <div className="bg-background/95 backdrop-blur-md border shadow-2xl rounded-full px-6 py-3 flex items-center gap-4 max-w-lg w-full justify-between">
-            <span className="text-sm font-medium">Alterações não salvas</span>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={discardDraft} disabled={saving} className="rounded-full">
-                <Undo2 className="h-4 w-4 mr-2" />
+        <div className="fixed bottom-0 left-0 right-0 p-3 sm:p-4 z-50 flex justify-center animate-in slide-in-from-bottom-5">
+          <div className="bg-background/95 backdrop-blur-md border shadow-2xl rounded-2xl sm:rounded-full px-4 sm:px-6 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 max-w-lg w-full justify-between">
+            <span className="text-xs sm:text-sm font-medium text-center sm:text-left">Alterações não salvas</span>
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+              <Button variant="ghost" size="sm" onClick={discardDraft} disabled={saving} className="rounded-full w-full sm:w-auto">
+                <Undo2 className="h-4 w-4 mr-1.5" />
                 Descartar
               </Button>
-              <Button size="sm" onClick={handleSave} disabled={saving} className="rounded-full">
-                {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-                Salvar Configurações
+              <Button size="sm" onClick={handleSave} disabled={saving} className="rounded-full w-full sm:w-auto">
+                {saving ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Save className="h-4 w-4 mr-1.5" />}
+                Salvar
               </Button>
             </div>
           </div>

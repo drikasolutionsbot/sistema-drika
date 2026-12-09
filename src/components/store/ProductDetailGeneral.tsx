@@ -81,7 +81,7 @@ const PriceSection = ({ product, onChange }: { product: Product; onChange: (u: P
       <h3 className="text-base font-bold text-foreground">{t.productGeneral.price}</h3>
       <p className="text-xs text-muted-foreground">{t.productGeneral.priceDesc}</p>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
         <div className="space-y-2">
           <Label className="text-sm font-bold">{t.productGeneral.priceLabel.replace("{symbol}", symbol)}</Label>
           <Input
@@ -211,12 +211,12 @@ export const ProductDetailGeneral = ({ product, onChange, categories = [] }: Pro
           <p className="text-sm font-bold">{t.productGeneral.deliveryType}</p>
           <p className="text-xs text-muted-foreground">{t.productGeneral.deliveryTypeDesc}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 gap-2.5 sm:flex sm:gap-2">
           {/* Manual */}
           <button
             type="button"
             onClick={() => onChange({ auto_delivery: false })}
-            className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-6 py-4 transition-all ${
+            className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-3 sm:px-6 py-3.5 sm:py-4 transition-all ${
               !product.auto_delivery
                 ? "border-foreground bg-foreground/5"
                 : "border-border hover:border-muted-foreground/40"
@@ -230,7 +230,7 @@ export const ProductDetailGeneral = ({ product, onChange, categories = [] }: Pro
           <button
             type="button"
             onClick={() => onChange({ auto_delivery: true })}
-            className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-6 py-4 transition-all ${
+            className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-3 sm:px-6 py-3.5 sm:py-4 transition-all ${
               product.auto_delivery
                 ? "border-foreground bg-foreground/5"
                 : "border-border hover:border-muted-foreground/40"
@@ -242,7 +242,7 @@ export const ProductDetailGeneral = ({ product, onChange, categories = [] }: Pro
         </div>
 
         {/* Infinite Stock option */}
-        <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 mt-3">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:p-4 mt-3">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0">
               <InfinityIcon className="h-5 w-5" />
@@ -255,6 +255,7 @@ export const ProductDetailGeneral = ({ product, onChange, categories = [] }: Pro
             </div>
           </div>
           <Switch
+            className="shrink-0"
             checked={Boolean(product.infinite_stock)}
             onCheckedChange={(checked) => onChange({ infinite_stock: checked })}
           />

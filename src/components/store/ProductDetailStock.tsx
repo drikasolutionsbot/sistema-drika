@@ -196,12 +196,12 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
       ) : (
         <>
           {/* Infinite Stock toggle card */}
-          <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 sm:p-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
                 <InfinityIcon className="h-5 w-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-sm font-bold text-foreground">
                     Estoque Infinito (∞) neste produto{productName ? ` (${productName})` : ""}
@@ -218,6 +218,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
               </div>
             </div>
             <Switch
+              className="shrink-0"
               checked={infiniteStock}
               disabled={togglingInfinite}
               onCheckedChange={handleToggleInfiniteStock}
@@ -225,9 +226,9 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
           </div>
 
           {/* Stock counter card */}
-          <div className="flex items-center justify-between rounded-xl bg-muted p-6">
-            <div className="flex items-center gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary/10">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl bg-muted p-4 sm:p-6">
+            <div className="flex items-center gap-3 sm:gap-4">
+              <div className="flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10">
                 {isEffectiveInfinite ? (
                   <InfinityIcon className="h-6 w-6 text-emerald-400" />
                 ) : (
@@ -248,7 +249,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
                 )}
               </div>
             </div>
-            <div className="flex gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
               {stockCount > 0 && (
                 <Button
                   variant="outline"
@@ -271,7 +272,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
               <Button
                 size="sm"
                 onClick={() => setAddModalOpen(true)}
-                className="bg-foreground text-background hover:bg-foreground/90"
+                className="col-span-2 sm:col-span-1 bg-foreground text-background hover:bg-foreground/90"
               >
                 <Plus className="h-3.5 w-3.5 mr-1" /> Adicionar Estoque
               </Button>
@@ -303,9 +304,9 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
                 return (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between px-3 py-2 hover:bg-muted/50 transition-colors group"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/50 transition-colors group"
                 >
-                  <div className="flex-1 min-w-0 mr-2 flex items-center gap-2">
+                  <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
                     {parsed.isTxtFile ? (
                       <>
                         <FileText className="h-4 w-4 text-primary shrink-0" />
@@ -323,7 +324,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
                       </Badge>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center justify-end gap-1 shrink-0">
                     <Button
                       variant={item.is_infinite ? "default" : "outline"}
                       size="sm"
@@ -346,7 +347,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-all"
+                      className="h-7 w-7 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-all"
                       onClick={() => handleCopyItem(item)}
                     >
                       {copiedId === item.id ? (
@@ -358,7 +359,7 @@ export const ProductDetailStock = ({ productId, productName, infiniteStock: prop
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
+                      className="h-7 w-7 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
                       onClick={() => handleDeleteItem(item.id)}
                       disabled={deletingId === item.id}
                     >

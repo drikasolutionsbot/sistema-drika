@@ -186,22 +186,22 @@ export const AddStockModal = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[480px] bg-card border-border p-0 gap-0">
-        <DialogHeader className="p-5 pb-0">
-          <DialogTitle className="text-lg font-bold flex items-center gap-2">
+        <DialogHeader className="p-4 sm:p-5 pb-0">
+          <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
             <Plus className="h-5 w-5" /> Adicionar Estoque
           </DialogTitle>
         </DialogHeader>
 
-        <div className="p-5">
+        <div className="p-4 sm:p-5">
           <Tabs defaultValue="upload">
-            <TabsList className="w-full bg-muted mb-4">
-              <TabsTrigger value="upload" className="flex-1 gap-2">
-                <FileText className="h-3.5 w-3.5" /> Upload de Arquivo
+            <TabsList className="grid grid-cols-3 w-full bg-muted mb-4 h-auto p-1">
+              <TabsTrigger value="upload" className="gap-1.5 px-2 py-1.5 text-xs sm:text-sm truncate">
+                <FileText className="h-3.5 w-3.5 shrink-0 hidden xs:inline" /> Arquivo
               </TabsTrigger>
-              <TabsTrigger value="manual" className="flex-1 gap-2">
-                <Plus className="h-3.5 w-3.5" /> Adicionar Item
+              <TabsTrigger value="manual" className="gap-1.5 px-2 py-1.5 text-xs sm:text-sm truncate">
+                <Plus className="h-3.5 w-3.5 shrink-0 hidden xs:inline" /> Item
               </TabsTrigger>
-              <TabsTrigger value="lines" className="flex-1 gap-2">
+              <TabsTrigger value="lines" className="gap-1.5 px-2 py-1.5 text-xs sm:text-sm truncate">
                 Linhas
               </TabsTrigger>
             </TabsList>
@@ -213,7 +213,7 @@ export const AddStockModal = ({
                 onDragLeave={() => setDragOver(false)}
                 onDrop={handleDrop}
                 onClick={() => fileRef.current?.click()}
-                className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 cursor-pointer transition-colors ${
+                className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-5 sm:p-8 cursor-pointer transition-colors ${
                   dragOver ? "border-primary bg-primary/5" : "border-border hover:border-muted-foreground/40"
                 }`}
               >
@@ -298,7 +298,7 @@ export const AddStockModal = ({
                   </div>
 
                   {!infiniteStock && (
-                    <div className="flex items-center justify-between gap-3 pt-1">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                       <div className="space-y-0.5">
                         <Label className="text-xs font-semibold">Unidades no estoque por arquivo</Label>
                         <p className="text-[10px] text-muted-foreground">
@@ -404,8 +404,8 @@ export const AddStockModal = ({
             </TabsContent>
           </Tabs>
 
-          <div className="mt-4 text-right">
-            <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+          <div className="mt-4 flex justify-end">
+            <Button variant="ghost" size="sm" className="w-full sm:w-auto" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
           </div>

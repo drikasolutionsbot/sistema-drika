@@ -80,7 +80,7 @@ export const CategoryManager = ({ categories, onCategoriesChange }: CategoryMana
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <h3 className="text-sm font-semibold">Categorias</h3>
           <p className="text-xs text-muted-foreground">Organize seus produtos em categorias</p>
@@ -88,7 +88,7 @@ export const CategoryManager = ({ categories, onCategoriesChange }: CategoryMana
         <Button
           size="sm"
           variant="outline"
-          className="text-xs"
+          className="text-xs w-full sm:w-auto"
           onClick={() => setShowCreate(!showCreate)}
         >
           <Plus className="h-3.5 w-3.5 mr-1.5" />
@@ -98,7 +98,7 @@ export const CategoryManager = ({ categories, onCategoriesChange }: CategoryMana
 
       {/* Create input */}
       {showCreate && (
-        <div className="flex items-center gap-2 animate-fade-in">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 animate-fade-in">
           <Input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
@@ -107,12 +107,14 @@ export const CategoryManager = ({ categories, onCategoriesChange }: CategoryMana
             autoFocus
             onKeyDown={(e) => e.key === "Enter" && handleCreate()}
           />
-          <Button size="sm" onClick={handleCreate} className="gradient-pink text-primary-foreground border-none hover:opacity-90 h-9 text-xs">
-            Criar
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => { setShowCreate(false); setNewName(""); }} className="h-9">
-            <X className="h-4 w-4" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={handleCreate} className="flex-1 sm:flex-none gradient-pink text-primary-foreground border-none hover:opacity-90 h-9 text-xs">
+              Criar
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setShowCreate(false); setNewName(""); }} className="h-9">
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
 

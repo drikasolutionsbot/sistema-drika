@@ -176,7 +176,7 @@ export const ProductDetailCoupons = ({ productId }: ProductDetailCouponsProps) =
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <h3 className="text-sm font-semibold">Cupons do Produto</h3>
           <p className="text-xs text-muted-foreground">
@@ -186,7 +186,7 @@ export const ProductDetailCoupons = ({ productId }: ProductDetailCouponsProps) =
         <Button
           size="sm"
           variant="outline"
-          className="text-xs"
+          className="text-xs w-full sm:w-auto"
           onClick={() => setShowCreate(!showCreate)}
         >
           <Plus className="h-3.5 w-3.5 mr-1.5" />
@@ -198,7 +198,7 @@ export const ProductDetailCoupons = ({ productId }: ProductDetailCouponsProps) =
       {showCreate && (
         <div className="rounded-xl border border-primary/30 bg-card p-4 space-y-4 animate-fade-in">
           <p className="text-sm font-semibold">Criar novo cupom</p>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">Código</Label>
               <Input
@@ -341,7 +341,7 @@ export const ProductDetailCoupons = ({ productId }: ProductDetailCouponsProps) =
                 {/* Expanded edit */}
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-1 border-t border-border space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <Label className="text-xs">Código</Label>
                         <Input

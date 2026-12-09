@@ -119,7 +119,7 @@ const FieldGeralTab = ({
 
       {/* Price */}
       <div className="space-y-2">
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
           <div className="space-y-2">
             <Label className="text-sm font-bold">Preço</Label>
             <Input
@@ -393,7 +393,7 @@ const FieldEstoqueTab = ({
         </div>
 
         {field.show_stock && (
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
             <div className="space-y-2">
               <Label className="text-xs font-bold">Quantidade mínima</Label>
               <Input
@@ -467,7 +467,7 @@ const FieldEstoqueTab = ({
 
       {/* Estoque Real */}
       <div className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-0.5 h-5 bg-foreground rounded-full" />
             <h4 className="text-sm font-bold">
@@ -517,9 +517,9 @@ const FieldEstoqueTab = ({
               return (
               <div
                 key={item.id}
-                className="flex items-center justify-between px-3 py-2 hover:bg-muted/50 transition-colors group"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 hover:bg-muted/50 transition-colors group"
               >
-                <div className="flex-1 min-w-0 mr-2 flex items-center gap-2">
+                <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
                   {parsed.isTxtFile ? (
                     <>
                       <span className="text-xs font-semibold text-primary">📄 {parsed.filename}</span>
@@ -536,7 +536,7 @@ const FieldEstoqueTab = ({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center justify-end gap-1 shrink-0">
                   <Button
                     variant={item.is_infinite ? "default" : "outline"}
                     size="sm"
@@ -558,7 +558,7 @@ const FieldEstoqueTab = ({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 shrink-0 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
+                    className="h-7 w-7 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 text-muted-foreground hover:text-destructive transition-all"
                     onClick={() => handleDeleteItem(item.id)}
                     disabled={deletingId === item.id}
                   >
@@ -740,13 +740,15 @@ const FieldExpandedContent = ({
   }, [tenantId, field.product_id]);
 
   return (
-    <div className="border-t border-border p-4">
+    <div className="border-t border-border p-3 sm:p-4">
       <Tabs defaultValue="geral">
-        <TabsList className="bg-muted mb-4 flex flex-wrap sm:inline-flex gap-1 w-full sm:w-auto justify-start h-auto p-1">
-          <TabsTrigger value="geral">Geral</TabsTrigger>
-          <TabsTrigger value="estoque">Estoque ({stockCount})</TabsTrigger>
-          <TabsTrigger value="mensagens">Mensagens Automáticas</TabsTrigger>
-        </TabsList>
+        <div className="overflow-x-auto scrollbar-none pb-1 mb-3">
+          <TabsList className="bg-muted inline-flex flex-nowrap sm:flex-wrap gap-1 w-max sm:w-auto justify-start h-auto p-1">
+            <TabsTrigger value="geral" className="whitespace-nowrap shrink-0 text-xs sm:text-sm">Geral</TabsTrigger>
+            <TabsTrigger value="estoque" className="whitespace-nowrap shrink-0 text-xs sm:text-sm">Estoque ({stockCount})</TabsTrigger>
+            <TabsTrigger value="mensagens" className="whitespace-nowrap shrink-0 text-xs sm:text-sm">Mensagens Automáticas</TabsTrigger>
+          </TabsList>
+        </div>
 
         <TabsContent value="geral" className="space-y-5">
           <FieldGeralTab field={field} updateField={handleUpdate} />
@@ -767,29 +769,32 @@ const FieldExpandedContent = ({
       </Tabs>
 
       {/* Bottom bar */}
-      <div className="flex items-center justify-end pt-4 mt-4 border-t border-border gap-3">
-        <span className="text-sm text-muted-foreground mr-auto">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-end pt-4 mt-4 border-t border-border gap-2.5 sm:gap-3">
+        <span className="text-xs sm:text-sm text-muted-foreground sm:mr-auto">
           {dirty ? "Alterações não salvas" : ""}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setDirty(false)}
-        >
-          Limpar
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => {
-            saveField(field);
-            setDirty(false);
-          }}
-          disabled={saving}
-          className="bg-foreground text-background hover:bg-foreground/90"
-        >
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
-          Salvar
-        </Button>
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full sm:w-auto"
+            onClick={() => setDirty(false)}
+          >
+            Limpar
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              saveField(field);
+              setDirty(false);
+            }}
+            disabled={saving}
+            className="w-full sm:w-auto bg-foreground text-background hover:bg-foreground/90"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
+            Salvar
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -1039,7 +1044,7 @@ export const ProductDetailFields = ({ productId, onFieldsChange }: ProductDetail
                   </button>
 
                   {/* Action buttons */}
-                  <div className="flex items-center gap-1 px-3">
+                  <div className="flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-3 shrink-0">
                     <button
                       onClick={() => toggle(field.id)}
                       className="p-1.5 text-muted-foreground hover:text-foreground transition-colors"

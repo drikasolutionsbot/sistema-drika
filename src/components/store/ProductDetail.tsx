@@ -139,35 +139,37 @@ export const ProductDetail = ({ product, onBack, onSave, onDelete, categories = 
   };
 
   return (
-    <div className="flex flex-col h-full bg-white/[0.01]">
+    <div className="flex flex-col lg:h-full bg-white/[0.01]">
       {/* Top bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 border-b border-white/5 bg-white/[0.02]">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-b border-white/5 bg-white/[0.02]">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={onBack}
-            className="text-muted-foreground hover:text-foreground transition-colors lg:hidden shrink-0"
+            className="p-1.5 -ml-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors lg:hidden shrink-0"
             aria-label="Voltar"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold font-display truncate">Especificações do produto</h2>
+            <h2 className="text-base sm:text-lg font-bold font-display truncate">
+              {edited.name || "Especificações do produto"}
+            </h2>
             <p className="text-xs text-muted-foreground hidden sm:block">
               Configure as informações deste produto
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button
                 variant="outline"
                 size="sm"
-                className="text-xs text-destructive border-destructive/30 hover:bg-destructive/10 px-2 sm:px-3"
+                className="h-9 text-xs text-destructive border-destructive/30 hover:bg-destructive/10 px-2.5 sm:px-3"
                 aria-label="Excluir produto"
               >
-                <Trash2 className="h-3.5 w-3.5 sm:mr-1.5" />
-                <span className="hidden sm:inline">Excluir</span>
+                <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                <span>Excluir</span>
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent className="border-destructive/20 bg-card/95 backdrop-blur-xl max-w-md">
@@ -197,7 +199,7 @@ export const ProductDetail = ({ product, onBack, onSave, onDelete, categories = 
           <Button
             variant="outline"
             size="sm"
-            className="text-xs px-2 sm:px-3"
+            className="h-9 text-xs px-2.5 sm:px-3"
             disabled={syncing}
             aria-label="Sincronizar mensagens"
             onClick={async () => {
@@ -227,7 +229,7 @@ export const ProductDetail = ({ product, onBack, onSave, onDelete, categories = 
           </Button>
           <Button
             size="sm"
-            className="text-xs px-2 sm:px-3 bg-primary text-primary-foreground hover:bg-primary/90"
+            className="h-9 text-xs px-2.5 sm:px-3 bg-primary text-primary-foreground hover:bg-primary/90"
             onClick={() => setPostModalOpen(true)}
             aria-label="Postar mensagem no servidor"
           >
@@ -245,20 +247,20 @@ export const ProductDetail = ({ product, onBack, onSave, onDelete, categories = 
 
       {/* Tabs */}
       <Tabs defaultValue="geral" className="flex flex-col flex-1 min-h-0">
-        {/* Tab bar — always visible, wraps cleanly on mobile */}
-        <div className="px-3 sm:px-6 pt-3 border-b border-white/5 shrink-0">
-          <TabsList className="bg-white/5 border border-white/10 backdrop-blur-md rounded-xl flex flex-wrap sm:inline-flex gap-1 w-full sm:w-auto justify-start p-1 h-auto mb-2 sm:mb-[-1px]">
-            <TabsTrigger value="geral" className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Geral</TabsTrigger>
-            <TabsTrigger value="embed" className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Embed</TabsTrigger>
-            <TabsTrigger value="campos" className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Variedades</TabsTrigger>
-            <TabsTrigger value="estoque" className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Estoque</TabsTrigger>
-            <TabsTrigger value="cupons" className="rounded-lg px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Cupons</TabsTrigger>
+        {/* Tab bar — horizontal scroll on mobile */}
+        <div className="px-3 sm:px-6 pt-3 border-b border-white/5 shrink-0 overflow-x-auto scrollbar-none">
+          <TabsList className="bg-white/5 border border-white/10 backdrop-blur-md rounded-xl inline-flex flex-nowrap sm:flex-wrap gap-1 w-max sm:w-auto justify-start p-1 h-auto mb-2 sm:mb-[-1px]">
+            <TabsTrigger value="geral" className="whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Geral</TabsTrigger>
+            <TabsTrigger value="embed" className="whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Embed</TabsTrigger>
+            <TabsTrigger value="campos" className="whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Variedades</TabsTrigger>
+            <TabsTrigger value="estoque" className="whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Estoque</TabsTrigger>
+            <TabsTrigger value="cupons" className="whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Cupons</TabsTrigger>
           </TabsList>
         </div>
 
         {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto min-h-0 custom-scrollbar">
-          <div className="px-4 sm:px-6 py-4">
+        <div className="lg:flex-1 lg:overflow-y-auto lg:min-h-0 custom-scrollbar">
+          <div className="px-3.5 sm:px-6 py-4">
             <TabsContent value="geral" className="mt-0">
               <ProductDetailGeneral product={edited} onChange={handleChange} categories={categories} />
             </TabsContent>
@@ -292,17 +294,17 @@ export const ProductDetail = ({ product, onBack, onSave, onDelete, categories = 
 
       {/* Unsaved changes bar */}
       {dirty && (
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end px-4 sm:px-6 py-3 border-t border-border bg-card animate-fade-in gap-2 sm:gap-3">
-          <span className="text-sm text-muted-foreground sm:mr-auto">Alterações não salvas</span>
-          <div className="flex items-center gap-2 sm:gap-3 justify-end">
-            <Button variant="ghost" size="sm" onClick={handleDiscard}>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end px-3.5 sm:px-6 py-3 border-t border-border bg-card animate-fade-in gap-2.5 sm:gap-3">
+          <span className="text-xs sm:text-sm text-muted-foreground sm:mr-auto">Alterações não salvas</span>
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-3 w-full sm:w-auto">
+            <Button variant="ghost" size="sm" onClick={handleDiscard} className="w-full sm:w-auto">
               Limpar
             </Button>
             <Button
               size="sm"
               onClick={handleSave}
               disabled={saving}
-              className="bg-foreground text-background hover:bg-foreground/90"
+              className="w-full sm:w-auto bg-foreground text-background hover:bg-foreground/90"
             >
               {saving ? "Salvando..." : "Salvar"}
             </Button>

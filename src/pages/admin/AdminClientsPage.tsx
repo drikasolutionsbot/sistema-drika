@@ -1855,7 +1855,7 @@ const AdminClientsPage = () => {
       </Card>
 
       <Dialog open={!!renewDialogTenantId} onOpenChange={(open) => { if (!open) setRenewDialogTenantId(null); }}>
-        <DialogContent className="bg-card border-border max-w-md w-full">
+        <DialogContent className="bg-card border-border sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold">Adicionar Dias</DialogTitle>
             <DialogDescription className="text-sm">

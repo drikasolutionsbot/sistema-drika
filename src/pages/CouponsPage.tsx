@@ -191,23 +191,23 @@ const CouponsPage = () => {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold">Cupons</h1>
-          <p className="text-muted-foreground text-sm">
+          <h1 className="font-display text-xl sm:text-2xl font-bold">Cupons</h1>
+          <p className="text-muted-foreground text-xs sm:text-sm">
             Gerencie cupons de desconto da sua loja
           </p>
         </div>
         <Button
           onClick={() => setShowCreate(true)}
-          className="gradient-pink text-primary-foreground border-none hover:opacity-90"
+          className="w-full sm:w-auto gradient-pink text-primary-foreground border-none hover:opacity-90"
         >
           <Plus className="mr-2 h-4 w-4" /> Novo Cupom
         </Button>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4">
         <div className="rounded-2xl border border-white/5 bg-white/[0.02] backdrop-blur-sm shadow-xl p-4 relative overflow-hidden">
           <div className="absolute top-0 right-0 w-24 h-24 bg-primary/10 rounded-full blur-2xl -z-10 translate-x-1/3 -translate-y-1/3" />
           <div className="flex items-center gap-2 text-muted-foreground text-xs mb-1">
@@ -345,7 +345,7 @@ const CouponsPage = () => {
                 {/* Expanded edit */}
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-1 border-t border-border space-y-4 animate-fade-in">
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <Label className="text-xs">Código</Label>
                         <Input
@@ -468,7 +468,7 @@ const CouponsPage = () => {
                 maxLength={30}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs">Tipo de desconto</Label>
                 <Select
@@ -497,7 +497,7 @@ const CouponsPage = () => {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="col-span-2">
                 <Label className="text-xs">Aplicar a</Label>
                 <Select

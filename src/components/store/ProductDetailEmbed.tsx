@@ -189,12 +189,12 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
       {/* Form */}
       <div className="space-y-6">
         {/* Template Actions */}
-        <section className="flex items-center gap-2">
+        <section className="grid grid-cols-2 sm:flex sm:items-center gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="text-xs"
+            className="text-xs w-full sm:w-auto"
             onClick={() => setSaveDialogOpen(true)}
           >
             <Save className="h-3.5 w-3.5 mr-1.5" />
@@ -204,7 +204,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
             type="button"
             variant="outline"
             size="sm"
-            className="text-xs"
+            className="text-xs w-full sm:w-auto"
             onClick={() => {
               fetchTemplates();
               setLoadDialogOpen(true);
@@ -236,7 +236,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
         <section className="space-y-3">
           <h3 className="text-base font-bold text-foreground">Fundo do Embed</h3>
           <p className="text-xs text-muted-foreground">Estilo do fundo da embed no Discord</p>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {bgOptions.map((opt) => {
               const selected = (config.bg_style || "default") === opt.value;
               return (
@@ -244,7 +244,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
                   key={opt.value}
                   type="button"
                   onClick={() => update("bg_style", opt.value)}
-                  className={`flex flex-col items-center gap-2 rounded-xl border-2 px-5 py-3 transition-all ${
+                  className={`relative flex flex-col items-center gap-1.5 sm:gap-2 rounded-xl border-2 px-2 sm:px-5 py-2.5 sm:py-3 transition-all ${
                     selected
                       ? "border-primary bg-primary/10"
                       : "border-border hover:border-muted-foreground/40"
@@ -278,18 +278,18 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
         <section className="space-y-3">
           <h3 className="text-base font-bold text-foreground">Cor do Embed</h3>
           <p className="text-xs text-muted-foreground">Cor da barra lateral do embed. Deixe vazio para usar a cor global da loja.</p>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <input
               type="color"
               value={config.color || "#5865F2"}
               onChange={(e) => update("color", e.target.value)}
-              className="h-10 w-14 rounded-lg border border-border cursor-pointer bg-transparent"
+              className="h-10 w-14 rounded-lg border border-border cursor-pointer bg-transparent shrink-0"
             />
             <Input
               value={config.color || ""}
               onChange={(e) => update("color", e.target.value)}
               placeholder="#5865F2 (padrão da loja)"
-              className="bg-muted border-border max-w-[200px]"
+              className="bg-muted border-border flex-1 min-w-[140px] sm:max-w-[200px]"
             />
             {config.color && (
               <button
@@ -316,7 +316,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
             />
           </div>
           {config.show_delivery_badge !== false && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label className="text-sm font-bold">Automática</Label>
                 <ButtonLabelWithEmoji
@@ -394,7 +394,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
           </div>
           {config.show_footer !== false && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-2">
                   <Label className="text-sm font-bold">Disponível</Label>
                   <Input
@@ -418,7 +418,7 @@ export const ProductDetailEmbed = ({ product, onChange, storeEmbedColor }: Produ
       </div>
 
       {/* Live Preview */}
-      <div className="sticky top-4">
+      <div className="lg:sticky lg:top-4">
         <ProductDiscordPreview
           product={product}
           embedColor={config.color || storeEmbedColor || undefined}
