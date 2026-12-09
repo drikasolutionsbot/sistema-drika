@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import { Crown, User, HardDrive, Plug, Database, Trash2, Wallet } from "lucide-react";
-import PaymentsPage from "@/pages/PaymentsPage";
-import WalletPage from "@/pages/WalletPage";
+import { Crown, User, HardDrive, Database, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -20,15 +18,20 @@ const DiscordIcon = ({ className }: { className?: string }) => (
 );
 
 const SettingsPage = () => {
-  const { tenant, tenantId, refetch: refetchTenant, planAccess } = useTenant();
+  const { tenant, tenantId, refetch: refetchTenant } = useTenant();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const currentTab = searchParams.get("tab") || "profile";
   const { user } = useAuth();
 
   useEffect(() => {
-    if (searchParams.get("tab") === "pix") {
-      navigate("/wallet?tab=pix", { replace: true });
+    const tab = searchParams.get("tab");
+    if (tab === "pix") {
+      navigate("/finance?tab=wallet&subtab=pix", { replace: true });
+    } else if (tab === "wallet") {
+      navigate("/finance?tab=wallet", { replace: true });
+    } else if (tab === "gateways") {
+      navigate("/finance?tab=gateways", { replace: true });
     }
   }, [searchParams, navigate]);
 
@@ -54,21 +57,6 @@ const SettingsPage = () => {
               <TabsTrigger value="discord" className="gap-1.5 sm:gap-2 data-[state=active]:bg-card data-[state=active]:shadow-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm">
                 <DiscordIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#5865F2]" /> Discord & Token
               </TabsTrigger>
-              <TabsTrigger value="gateways" className="gap-1.5 sm:gap-2 data-[state=active]:bg-card data-[state=active]:shadow-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm">
-                <Plug className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Gateways
-                {planAccess.optedInSplitWallet ? (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                    Split Ativo
-                  </span>
-                ) : !planAccess.canUseOwnGateways && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    Pro/Master
-                  </span>
-                )}
-              </TabsTrigger>
-              <TabsTrigger value="wallet" className="gap-1.5 sm:gap-2 data-[state=active]:bg-card data-[state=active]:shadow-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm">
-                <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Carteira
-              </TabsTrigger>
               <TabsTrigger value="plan" className="gap-1.5 sm:gap-2 data-[state=active]:bg-card data-[state=active]:shadow-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm">
                 <Crown className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Plano
               </TabsTrigger>
@@ -86,16 +74,6 @@ const SettingsPage = () => {
         {/* Discord & Token Tab */}
         <TabsContent value="discord">
           <SettingsDiscordProfileTab tenant={tenant} tenantId={tenantId} />
-        </TabsContent>
-
-        {/* Gateways Tab — Configuração de gateways do CLIENTE (payment_providers do tenant) */}
-        <TabsContent value="gateways">
-          <PaymentsPage />
-        </TabsContent>
-
-        {/* Carteira Tab */}
-        <TabsContent value="wallet">
-          <WalletPage />
         </TabsContent>
 
         {/* Plan Tab */}

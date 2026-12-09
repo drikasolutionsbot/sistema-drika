@@ -125,7 +125,7 @@ const VerifiedMembersPage = ({ embedded }: { embedded?: boolean }) => {
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <Button variant="ghost" size="icon" onClick={() => navigate("/customization")} className="h-8 w-8">
+              <Button variant="ghost" size="icon" onClick={() => navigate("/security?tab=verification")} className="h-8 w-8">
                 <ArrowLeft className="h-4 w-4" />
               </Button>
               <div>

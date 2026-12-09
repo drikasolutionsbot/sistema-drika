@@ -4,7 +4,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { AdminProvider } from "@/contexts/AdminContext";
 import { TenantProvider } from "@/contexts/TenantContext";
@@ -45,31 +45,23 @@ const AdminGlobalMarketplacePage = lazy(() => import("./pages/admin/AdminGlobalM
 // Dashboard pages (code-split)
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const AIAssistantPage = lazy(() => import("./pages/AIAssistantPage"));
+const WalletLegacyRedirect = () => {
+  const [searchParams] = useSearchParams();
+  const isPix = searchParams.get("tab") === "pix" || searchParams.get("subtab") === "pix";
+  return <Navigate to={isPix ? "/finance?tab=wallet&subtab=pix" : "/finance?tab=wallet"} replace />;
+};
+
 const StorePage = lazy(() => import("./pages/StorePage"));
-const MarketplacePage = lazy(() => import("./pages/MarketplacePage"));
-const ChannelsPage = lazy(() => import("./pages/ChannelsPage"));
-const CouponsPage = lazy(() => import("./pages/CouponsPage"));
-const PaymentsPage = lazy(() => import("./pages/PaymentsPage"));
+const FinanceHubPage = lazy(() => import("./pages/FinanceHubPage"));
 const TicketsPage = lazy(() => import("./pages/TicketsPage"));
-const FinancePage = lazy(() => import("./pages/FinancePage"));
-const WalletPage = lazy(() => import("./pages/WalletPage"));
-const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage"));
-const SettingsPage = lazy(() => import("./pages/SettingsPage"));
-const CustomizationPage = lazy(() => import("./pages/CustomizationPage"));
-const BotCustomizationPage = lazy(() => import("./pages/BotCustomizationPage"));
-const ResourcesPage = lazy(() => import("./pages/ResourcesPage"));
-const RolesPage = lazy(() => import("./pages/RolesPage"));
-const WelcomePage = lazy(() => import("./pages/WelcomePage"));
-const AutomationsPage = lazy(() => import("./pages/AutomationsPage"));
-const ProtectionPage = lazy(() => import("./pages/ProtectionPage"));
-const VerificationPage = lazy(() => import("./pages/VerificationPage"));
+const SecurityHubPage = lazy(() => import("./pages/SecurityHubPage"));
+const EngagementHubPage = lazy(() => import("./pages/EngagementHubPage"));
+const BotHubPage = lazy(() => import("./pages/BotHubPage"));
+const ServerSetupHubPage = lazy(() => import("./pages/ServerSetupHubPage"));
 const VerifiedMembersPage = lazy(() => import("./pages/VerifiedMembersPage"));
-const ECloudPage = lazy(() => import("./pages/ECloudPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const SupportPage = lazy(() => import("./pages/SupportPage"));
 const TutorialsPage = lazy(() => import("./pages/TutorialsPage"));
-const GiveawaysPage = lazy(() => import("./pages/GiveawaysPage"));
-const EmbedsPage = lazy(() => import("./pages/EmbedsPage"));
-const DmTemplatesPage = lazy(() => import("./pages/DmTemplatesPage"));
 
 const PageLoader = () => (
   <div className="flex h-screen items-center justify-center bg-background">
@@ -151,31 +143,36 @@ const AppRoutes = () => (
       <Route path="/dashboard" element={<DashboardPage />} />
       <Route path="/ai-assistant" element={<AIAssistantPage />} />
       <Route path="/store" element={<StorePage />} />
-      <Route path="/marketplace" element={<MarketplacePage />} />
-      <Route path="/channels" element={<ChannelsPage />} />
-      <Route path="/coupons" element={<CouponsPage />} />
-
-      <Route path="/payments" element={<PaymentsPage />} />
+      <Route path="/finance" element={<FinanceHubPage />} />
       <Route path="/tickets" element={<TicketsPage />} />
-      <Route path="/finance" element={<FinancePage />} />
-      <Route path="/wallet" element={<WalletPage />} />
-      <Route path="/approvals" element={<ApprovalsPage />} />
-      <Route path="/settings" element={<SettingsPage />} />
-      <Route path="/customization" element={<CustomizationPage />} />
-      <Route path="/bot-customization" element={<BotCustomizationPage />} />
-      <Route path="/resources" element={<ResourcesPage />} />
-      <Route path="/roles" element={<RolesPage />} />
-      <Route path="/welcome" element={<WelcomePage />} />
-      <Route path="/automations" element={<AutomationsPage />} />
-      <Route path="/protection" element={<ProtectionPage />} />
-      <Route path="/verification" element={<VerificationPage />} />
+      <Route path="/security" element={<SecurityHubPage />} />
+      <Route path="/engagement" element={<EngagementHubPage />} />
+      <Route path="/bot-hub" element={<BotHubPage />} />
+      <Route path="/server-setup" element={<ServerSetupHubPage />} />
       <Route path="/verified-members" element={<VerifiedMembersPage />} />
-      <Route path="/ecloud" element={<ECloudPage />} />
       <Route path="/support" element={<SupportPage />} />
       <Route path="/tutorials" element={<TutorialsPage />} />
-      <Route path="/giveaways" element={<GiveawaysPage />} />
-      <Route path="/embeds" element={<EmbedsPage />} />
-      <Route path="/dm-templates" element={<DmTemplatesPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+
+      {/* Legacy redirects preserving bookmarks and notifications */}
+      <Route path="/marketplace" element={<Navigate to="/store?tab=marketplace" replace />} />
+      <Route path="/coupons" element={<Navigate to="/store?tab=coupons" replace />} />
+      <Route path="/wallet" element={<WalletLegacyRedirect />} />
+      <Route path="/payments" element={<Navigate to="/finance?tab=gateways" replace />} />
+      <Route path="/approvals" element={<Navigate to="/finance?tab=approvals" replace />} />
+      <Route path="/welcome" element={<Navigate to="/security?tab=welcome" replace />} />
+      <Route path="/verification" element={<Navigate to="/security?tab=verification" replace />} />
+      <Route path="/protection" element={<Navigate to="/security?tab=protection" replace />} />
+      <Route path="/ecloud" element={<Navigate to="/security?tab=ecloud" replace />} />
+      <Route path="/giveaways" element={<Navigate to="/engagement?tab=giveaways" replace />} />
+      <Route path="/automations" element={<Navigate to="/engagement?tab=automations" replace />} />
+      <Route path="/bot-customization" element={<Navigate to="/bot-hub?tab=bot" replace />} />
+      <Route path="/customization" element={<Navigate to="/bot-hub?tab=server" replace />} />
+      <Route path="/embeds" element={<Navigate to="/bot-hub?tab=embeds" replace />} />
+      <Route path="/dm-templates" element={<Navigate to="/bot-hub?tab=dm-templates" replace />} />
+      <Route path="/resources" element={<Navigate to="/bot-hub?tab=modules" replace />} />
+      <Route path="/channels" element={<Navigate to="/server-setup?tab=channels" replace />} />
+      <Route path="/roles" element={<Navigate to="/server-setup?tab=roles" replace />} />
     </Route>
     <Route path="*" element={<NotFound />} />
   </Routes>

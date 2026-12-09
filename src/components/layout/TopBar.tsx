@@ -365,7 +365,7 @@ export const TopBar = ({ onToggleSidebar }: TopBarProps) => {
         {(!planAccess.canUseOwnGateways || (walletBalanceCents ?? 0) > 0) && (
           <>
             <button
-              onClick={() => navigate("/wallet")}
+              onClick={() => navigate("/finance?tab=wallet")}
               className="flex items-center gap-1.5 md:gap-2 h-8 md:h-9 px-2 md:px-3 rounded-full border border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-all duration-200 cursor-pointer shadow-sm group shrink-0"
               title={planAccess.canUseOwnGateways ? "Saldo Residual da Carteira • Sacar para seu PIX" : "Minha Carteira • Ver Saldo & Extrato"}
             >
@@ -449,7 +449,7 @@ export const TopBar = ({ onToggleSidebar }: TopBarProps) => {
                   <div
                     key={n.id}
                     className={`px-4 py-3 border-b border-border last:border-0 hover:bg-accent/50 transition-colors cursor-pointer ${!n.read ? "bg-primary/5" : ""}`}
-                    onClick={() => navigate("/payments")}
+                    onClick={() => navigate("/finance?tab=gateways")}
                   >
                     <div className="flex items-start gap-2.5">
                       <div className="mt-0.5 shrink-0">
@@ -599,12 +599,12 @@ export const TopBar = ({ onToggleSidebar }: TopBarProps) => {
             </DropdownMenuItem>
             {planAccess.canUseOwnGateways ? (
               <>
-                <DropdownMenuItem onClick={() => navigate("/settings?tab=gateways")} className="cursor-pointer">
+                <DropdownMenuItem onClick={() => navigate("/finance?tab=gateways")} className="cursor-pointer">
                   <Plug className="mr-2 h-4 w-4 text-emerald-400" />
                   Meus Gateways (0% Taxa)
                 </DropdownMenuItem>
                 {(walletBalanceCents ?? 0) > 0 && (
-                  <DropdownMenuItem onClick={() => navigate("/wallet")} className="cursor-pointer">
+                  <DropdownMenuItem onClick={() => navigate("/finance?tab=wallet")} className="cursor-pointer">
                     <Wallet className="mr-2 h-4 w-4 text-amber-400" />
                     Carteira (Saldo Residual)
                   </DropdownMenuItem>
@@ -612,16 +612,16 @@ export const TopBar = ({ onToggleSidebar }: TopBarProps) => {
               </>
             ) : (
               <>
-                <DropdownMenuItem onClick={() => navigate("/wallet")} className="cursor-pointer">
+                <DropdownMenuItem onClick={() => navigate("/finance?tab=wallet")} className="cursor-pointer">
                   <Wallet className="mr-2 h-4 w-4" />
                   {t.topbar.wallet}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate("/wallet?tab=pix")} className="cursor-pointer">
+                <DropdownMenuItem onClick={() => navigate("/finance?tab=wallet&subtab=pix")} className="cursor-pointer">
                   <QrCode className="mr-2 h-4 w-4" />
                   Chave PIX (Saques)
                 </DropdownMenuItem>
                 {planAccess.optedInSplitWallet && (
-                  <DropdownMenuItem onClick={() => navigate("/settings?tab=gateways")} className="cursor-pointer">
+                  <DropdownMenuItem onClick={() => navigate("/finance?tab=gateways")} className="cursor-pointer">
                     <Plug className="mr-2 h-4 w-4 text-emerald-400" />
                     Gateways Próprias (0% Taxa)
                   </DropdownMenuItem>

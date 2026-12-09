@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
-import { Package } from "lucide-react";
+import { useState, useEffect, lazy, Suspense } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Package, Loader2 } from "lucide-react";
 import StoreGeneralSettings from "@/components/store/StoreGeneralSettings";
 import StoreCheckoutSettings from "@/components/store/StoreCheckoutSettings";
 import StoreCartSettings from "@/components/store/StoreCartSettings";
@@ -9,6 +10,9 @@ import { ProductDetail } from "@/components/store/ProductDetail";
 import { ProductSelectModal } from "@/components/store/ProductSelectModal";
 import { CategoryManager, type Category } from "@/components/store/CategoryManager";
 import CouponsPage from "@/pages/CouponsPage";
+
+const MarketplacePage = lazy(() => import("@/pages/MarketplacePage"));
+const STORE_TABS = new Set(["products", "categories", "general", "cart", "checkout", "coupons", "marketplace"]);
 import { supabase } from "@/integrations/supabase/client";
 import { useTenant } from "@/contexts/TenantContext";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
@@ -39,6 +43,9 @@ interface Product {
 }
 
 const StorePage = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab") || "products";
+  const activeTab = STORE_TABS.has(rawTab) ? rawTab : "products";
   const [search, setSearch] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectModalOpen, setSelectModalOpen] = useState(false);
@@ -258,7 +265,14 @@ const StorePage = () => {
           </div>
         </div>
 
-      <Tabs defaultValue="products">
+      <Tabs
+        value={activeTab}
+        onValueChange={(nextTab) => {
+          const sp = new URLSearchParams(searchParams);
+          sp.set("tab", nextTab);
+          setSearchParams(sp, { replace: true });
+        }}
+      >
         <div>
           <TabsList className="bg-white/5 border border-white/10 backdrop-blur-md rounded-2xl flex flex-wrap sm:inline-flex gap-1 w-full sm:w-auto justify-start p-1.5 h-auto">
             <TabsTrigger value="products" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Produtos</TabsTrigger>
@@ -267,6 +281,7 @@ const StorePage = () => {
             <TabsTrigger value="cart" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Carrinho</TabsTrigger>
             <TabsTrigger value="checkout" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Checkout</TabsTrigger>
             <TabsTrigger value="coupons" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Cupons</TabsTrigger>
+            <TabsTrigger value="marketplace" className="rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm data-[state=active]:bg-primary/20 data-[state=active]:text-primary data-[state=active]:shadow-[0_0_15px_rgba(var(--primary),0.2)]">Marketplace</TabsTrigger>
           </TabsList>
         </div>
 
@@ -364,6 +379,20 @@ const StorePage = () => {
               <CouponsPage />
             </div>
           </div>
+        </TabsContent>
+
+        <TabsContent value="marketplace" className="mt-4">
+          {activeTab === "marketplace" && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center min-h-[280px] rounded-[24px] border border-white/10 bg-white/[0.03]">
+                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                </div>
+              }
+            >
+              <MarketplacePage />
+            </Suspense>
+          )}
         </TabsContent>
       </Tabs>
 

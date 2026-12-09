@@ -1,11 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
-  LayoutDashboard, DollarSign, Server, Box, Hash, ShieldCheck, Shield,
-  Store, Ticket, Cloud, Headset, Settings,
-  ChevronLeft, ChevronRight, ClipboardCheck, Sparkles, BookOpen,
-  ShoppingBag, Gift, Users, HandMetal, LayoutTemplate, Mail,
-  ChevronUp, ChevronDown, GripVertical, Check, Wallet, Plug,
+  LayoutDashboard, Hash, Shield, Store, Ticket, Headset, Settings,
+  ChevronLeft, ChevronRight, Sparkles, BookOpen, Gift, Bot,
+  ChevronUp, ChevronDown, GripVertical, Check, Wallet,
 } from "lucide-react";
 import logo from "@/assets/logo.png";
 import { cn } from "@/lib/utils";
@@ -35,26 +33,13 @@ interface NavGroup {
 const navLabelKeys: Record<string, keyof typeof import("@/i18n/translations/pt-BR").ptBR.nav> = {
   "/dashboard": "overview",
   "/ai-assistant": "aiGenerator",
-  "/finance": "finance",
-  "/wallet": "wallet",
-  "/payments": "payments",
-  "/settings?tab=gateways": "payments" as any,
-  "/approvals": "approvals",
-  "/customization": "server",
-  "/resources": "resources",
-  "/bot-customization": "customization",
-  "/channels": "channels",
-  "/roles": "roles",
-  "/verification": "verification",
   "/store": "store",
-  "/marketplace": "marketplace",
-  "/protection": "protection",
-  "/welcome": "welcome",
+  "/finance": "financeHub",
   "/tickets": "tickets",
-  "/giveaways": "giveaways",
-  "/ecloud": "ecloud",
-  "/embeds": "embeds",
-  "/dm-templates": "dmTemplates",
+  "/security": "securityHub",
+  "/engagement": "engagementHub",
+  "/bot-hub": "botHub",
+  "/server-setup": "serverSetup",
   "/tutorials": "tutorials",
   "/support": "support",
   "/settings": "settings",
@@ -63,9 +48,9 @@ const navLabelKeys: Record<string, keyof typeof import("@/i18n/translations/pt-B
 // Group key -> translation key mapping
 const groupLabelKeys: Record<string, keyof typeof import("@/i18n/translations/pt-BR").ptBR.nav> = {
   principal: "principal",
-  gerenciamento: "management",
-  bot: "bot",
-  configuracoes: "settings_group",
+  store_finance: "storeFinance",
+  community: "community",
+  my_bot: "myBot",
 };
 
 const defaultNavGroups: NavGroup[] = [
@@ -78,41 +63,30 @@ const defaultNavGroups: NavGroup[] = [
     ],
   },
   {
-    label: "GERENCIAMENTO",
-    key: "gerenciamento",
+    label: "LOJA & FINANCEIRO",
+    key: "store_finance",
     items: [
-      { label: "finance", icon: DollarSign, path: "/finance" },
-      { label: "wallet", icon: Wallet, path: "/wallet" },
-      { label: "approvals", icon: ClipboardCheck, path: "/approvals" },
-    ],
-    reorderable: true,
-  },
-  {
-    label: "BOT",
-    key: "bot",
-    items: [
-      { label: "server", icon: Server, path: "/customization" },
-      { label: "resources", icon: Box, path: "/resources" },
-      { label: "customization", icon: Sparkles, path: "/bot-customization" },
-    ],
-    reorderable: true,
-  },
-  {
-    label: "CONFIGURAÇÕES",
-    key: "configuracoes",
-    items: [
-      { label: "channels", icon: Hash, path: "/channels" },
-      { label: "roles", icon: ShieldCheck, path: "/roles" },
-      { label: "verification", icon: Shield, path: "/verification" },
       { label: "store", icon: Store, path: "/store" },
-      { label: "marketplace", icon: ShoppingBag, path: "/marketplace" },
-      { label: "protection", icon: Shield, path: "/protection" },
-      { label: "welcome", icon: HandMetal, path: "/welcome" },
+      { label: "financeHub", icon: Wallet, path: "/finance" },
+    ],
+    reorderable: true,
+  },
+  {
+    label: "ATENDIMENTO & COMUNIDADE",
+    key: "community",
+    items: [
       { label: "tickets", icon: Ticket, path: "/tickets" },
-      { label: "giveaways", icon: Gift, path: "/giveaways" },
-      { label: "ecloud", icon: Cloud, path: "/ecloud" },
-      { label: "embeds", icon: LayoutTemplate, path: "/embeds" },
-      { label: "dmTemplates", icon: Mail, path: "/dm-templates" },
+      { label: "securityHub", icon: Shield, path: "/security" },
+      { label: "engagementHub", icon: Gift, path: "/engagement" },
+    ],
+    reorderable: true,
+  },
+  {
+    label: "MEU BOT & DISCORD",
+    key: "my_bot",
+    items: [
+      { label: "botHub", icon: Bot, path: "/bot-hub" },
+      { label: "serverSetup", icon: Hash, path: "/server-setup" },
     ],
     reorderable: true,
   },
@@ -128,31 +102,21 @@ const bottomItems: NavItemDef[] = [
 const iconMap: Record<string, React.ElementType> = {
   "/dashboard": LayoutDashboard,
   "/ai-assistant": Sparkles,
-  "/finance": DollarSign,
-  "/wallet": Wallet,
-  "/payments": Plug,
-  "/settings?tab=gateways": Plug,
-  "/approvals": ClipboardCheck,
-  "/customization": Server,
-  "/resources": Box,
-  "/bot-customization": Sparkles,
-  "/channels": Hash,
-  "/roles": ShieldCheck,
-  "/verification": Shield,
   "/store": Store,
-  "/marketplace": ShoppingBag,
-  "/protection": Shield,
-  "/welcome": HandMetal,
+  "/finance": Wallet,
   "/tickets": Ticket,
-  "/giveaways": Gift,
-  "/ecloud": Cloud,
-  "/embeds": LayoutTemplate,
-  "/dm-templates": Mail,
+  "/security": Shield,
+  "/engagement": Gift,
+  "/bot-hub": Bot,
+  "/server-setup": Hash,
+  "/tutorials": BookOpen,
+  "/support": Headset,
+  "/settings": Settings,
 };
 
 function getSavedOrder(tenantId: string): Record<string, string[]> | null {
   try {
-    const raw = localStorage.getItem(`sidebar-order-${tenantId}`);
+    const raw = localStorage.getItem(`sidebar-order-v2-${tenantId}`);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -160,7 +124,7 @@ function getSavedOrder(tenantId: string): Record<string, string[]> | null {
 }
 
 function saveOrder(tenantId: string, order: Record<string, string[]>) {
-  localStorage.setItem(`sidebar-order-${tenantId}`, JSON.stringify(order));
+  localStorage.setItem(`sidebar-order-v2-${tenantId}`, JSON.stringify(order));
 }
 
 interface SidebarProps {
@@ -279,38 +243,10 @@ const NavItem = ({ item, isActive, collapsed, resolvedLabel, reordering, onMoveU
 
 export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
   const location = useLocation();
-  const { tenant, tenantId, planAccess } = useTenant();
+  const { tenantId } = useTenant();
   const { t } = useLanguage();
   const [reorderingGroup, setReorderingGroup] = useState<string | null>(null);
   const [navGroups, setNavGroups] = useState<NavGroup[]>(defaultNavGroups);
-
-  // Filtra itens de acordo com o plano:
-  // - Plano Pago (ou em tolerância): mostra "Gateways" e oculta "Carteira"
-  // - Plano Free (ou expirado > 2 dias): mostra "Carteira" e oculta "Gateways"
-  const filteredNavGroups = useMemo(() => {
-    return navGroups.map((group) => {
-      if (group.key === "gerenciamento") {
-        let items = group.items;
-        if (planAccess.canUseOwnGateways) {
-          items = items.map((item) => {
-            if (item.path === "/wallet") {
-              return { label: "payments", icon: Plug, path: "/settings?tab=gateways" };
-            }
-            return item;
-          });
-        } else {
-          items = items.map((item) => {
-            if (item.path === "/settings?tab=gateways" || item.path === "/payments") {
-              return { label: "wallet", icon: Wallet, path: "/wallet" };
-            }
-            return item;
-          });
-        }
-        return { ...group, items };
-      }
-      return group;
-    });
-  }, [navGroups, planAccess.canUseOwnGateways]);
 
   // Load saved order on mount / tenantId change
   useEffect(() => {
@@ -407,18 +343,18 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
         )}>
           {collapsed ? (
             <>
-              {filteredNavGroups.flatMap(g => g.items).map((item) => (
+              {navGroups.flatMap(g => g.items).map((item) => (
                 <NavItem
                   key={item.path}
                   item={item}
                   resolvedLabel={t.nav[navLabelKeys[item.path] || item.label as keyof typeof t.nav] || item.label}
-                  isActive={location.pathname.startsWith(item.path)}
+                  isActive={location.pathname.startsWith(item.path) || (item.path === "/security" && location.pathname.startsWith("/verified-members"))}
                   collapsed
                 />
               ))}
             </>
           ) : (
-            filteredNavGroups.map((group) => (
+            navGroups.map((group) => (
               <div key={group.key}>
                 <div className="flex items-center justify-between px-3 mb-2.5">
                   <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-primary/40">
@@ -449,7 +385,7 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
                       key={item.path}
                       item={item}
                       resolvedLabel={t.nav[navLabelKeys[item.path] || item.label as keyof typeof t.nav] || item.label}
-                      isActive={location.pathname.startsWith(item.path)}
+                      isActive={location.pathname.startsWith(item.path) || (item.path === "/security" && location.pathname.startsWith("/verified-members"))}
                       collapsed={false}
                       reordering={reorderingGroup === group.key}
                       onMoveUp={() => moveItem(group.key, idx, -1)}

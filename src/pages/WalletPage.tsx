@@ -122,10 +122,17 @@ export default function WalletPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const activeTab = searchParams.get("tab") || "extrato";
+  const subtabParam = searchParams.get("subtab");
+  const tabParam = searchParams.get("tab");
+  const activeTab =
+    subtabParam && ["extrato", "pix"].includes(subtabParam)
+      ? subtabParam
+      : tabParam && ["extrato", "pix"].includes(tabParam)
+        ? tabParam
+        : "extrato";
   const handleTabChange = (tab: string) => {
     const sp = new URLSearchParams(searchParams);
-    sp.set("tab", tab);
+    sp.set("subtab", tab);
     setSearchParams(sp, { replace: true });
   };
 

@@ -51,6 +51,10 @@ const FREE_LOCK_LABELS: Record<string, string> = {
   "/embeds": "Embeds",
   "/dm-templates": "Templates de DM",
   "/ai-assistant": "Assistente IA",
+  "/security": "Segurança & eCloud",
+  "/engagement": "Sorteios & Automações",
+  "/bot-hub": "Bot & Mensagens",
+  "/server-setup": "Canais & Cargos",
 };
 
 export const DashboardLayout = () => {
