@@ -4,6 +4,7 @@ const {
   Collection,
   ActivityType,
   Events,
+  MessageType,
 } = require("discord.js");
 require("dotenv").config();
 
@@ -626,6 +627,34 @@ async function syncGuildProfile(guildId) {
   }
 }
 
+const recentJoinHandled = new Map();
+async function handleMemberJoinUnified(botClient, member) {
+  if (!member?.guild?.id || !member?.user?.id) return;
+  const dedupKey = `${member.guild.id}:${member.user.id}`;
+  const now = Date.now();
+  const prev = recentJoinHandled.get(dedupKey);
+  if (prev && now - prev < 30_000) return;
+  recentJoinHandled.set(dedupKey, now);
+  if (recentJoinHandled.size > 500) {
+    for (const [k, ts] of recentJoinHandled) {
+      if (now - ts > 60_000) recentJoinHandled.delete(k);
+    }
+  }
+
+  try {
+    await memberJoinHandler(botClient, member);
+    const tenant = await resolveTenant(member.guild.id);
+    if (tenant) await verificationHandler.onMemberJoin(botClient, member, tenant);
+  } catch (err) {
+    console.error("Erro ao processar novo membro:", err);
+  }
+  try {
+    await protectionHandler.onMemberJoin(botClient, member);
+  } catch (err) {
+    console.error("Erro na proteção (join):", err);
+  }
+}
+
 function attachGuildEventHandlers(botClient) {
   // ── Ao entrar em um novo servidor ──
   botClient.on(Events.GuildCreate, async (guild) => {
@@ -663,16 +692,9 @@ function attachGuildEventHandlers(botClient) {
     }
   });
 
-  // ── Member Join (verificação, boas-vindas) ──
+  // ── Member Join (verificação, boas-vindas, auto-role e proteção) ──
   botClient.on(Events.GuildMemberAdd, async (member) => {
-    try {
-      await memberJoinHandler(botClient, member);
-      // Handle verification-specific logic
-      const tenant = await resolveTenant(member.guild.id);
-      if (tenant) await verificationHandler.onMemberJoin(botClient, member, tenant);
-    } catch (err) {
-      console.error("Erro ao processar novo membro:", err);
-    }
+    await handleMemberJoinUnified(botClient, member);
   });
 
   // ── Member Leave (despedida) ──
@@ -699,16 +721,21 @@ function attachGuildEventHandlers(botClient) {
     } catch (err) {}
   });
 
-  // ── Proteção ──
-  botClient.on(Events.GuildMemberAdd, async (member) => {
-    try {
-      await protectionHandler.onMemberJoin(botClient, member);
-    } catch (err) {
-      console.error("Erro na proteção (join):", err);
-    }
-  });
+  // Proteção join agora unificada em handleMemberJoinUnified
 
   botClient.on(Events.MessageCreate, async (message) => {
+    // Fallback para auto-role / boas-vindas quando GuildMembers intent está desativada (>100 servidores sem aprovação)
+    if (!botClient.hasGuildMembersIntent && message.guild && message.type === MessageType.UserJoin && message.author?.id) {
+      try {
+        const joinedMember = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
+        if (joinedMember) {
+          await handleMemberJoinUnified(botClient, joinedMember);
+        }
+      } catch (err) {
+        console.error("Erro no fallback UserJoin:", err?.message || err);
+      }
+    }
+
     try {
       await messageAutomationsHandler.onMessageCreated(botClient, message, resolveTenant);
     } catch (err) {

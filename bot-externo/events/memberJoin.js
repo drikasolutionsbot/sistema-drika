@@ -191,7 +191,7 @@ module.exports = async function handleMemberJoin(client, member) {
     try {
       await member.roles.add(welcomeConfig.auto_role_id);
     } catch (e) {
-      console.error(`[welcome] Auto role error:`, e.message);
+      console.error(`[welcome] Auto role error (guild=${member.guild.id}, user=${member.user.id}, role=${welcomeConfig.auto_role_id}):`, e.message);
     }
   }
 
