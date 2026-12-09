@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useRef, useMemo, useCallback, ReactNode } from "react";
 import { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { getTokenSession } from "@/lib/tokenSession";
@@ -16,10 +16,49 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
+  const [stableUser, setStableUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [providerToken, setProviderToken] = useState<string | null>(() => {
     return localStorage.getItem("discord_provider_token") || sessionStorage.getItem("discord_provider_token");
   });
+
+  const sessionRef = useRef<Session | null>(null);
+  const userRef = useRef<User | null>(null);
+  const lastVisibilityCheckAtRef = useRef<number>(0);
+
+  const applySession = useCallback((nextSession: Session | null) => {
+    const prev = sessionRef.current;
+    const sameToken = (prev?.access_token ?? null) === (nextSession?.access_token ?? null);
+    const sameUserId = (prev?.user?.id ?? null) === (nextSession?.user?.id ?? null);
+
+    if (!sameToken || !sameUserId) {
+      sessionRef.current = nextSession;
+      setSession(nextSession);
+    }
+
+    const nextUser = nextSession?.user ?? null;
+    const prevUser = userRef.current;
+    // Mantém referência estável de `user` entre refresh de JWT / foco de aba para o mesmo usuário
+    if (!nextUser && prevUser) {
+      userRef.current = null;
+      setStableUser(null);
+    } else if (
+      nextUser &&
+      (!prevUser || prevUser.id !== nextUser.id || prevUser.email !== nextUser.email)
+    ) {
+      userRef.current = nextUser;
+      setStableUser(nextUser);
+    }
+
+    if (nextSession?.provider_token) {
+      setProviderToken((prevToken) => {
+        if (prevToken === nextSession.provider_token) return prevToken;
+        localStorage.setItem("discord_provider_token", nextSession.provider_token!);
+        sessionStorage.setItem("discord_provider_token", nextSession.provider_token!);
+        return nextSession.provider_token!;
+      });
+    }
+  }, []);
 
   useEffect(() => {
     let initialResolved = false;
@@ -28,12 +67,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     getTokenSession();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, currentSession) => {
-      setSession(currentSession);
-      if (currentSession?.provider_token) {
-        setProviderToken(currentSession.provider_token);
-        localStorage.setItem("discord_provider_token", currentSession.provider_token);
-        sessionStorage.setItem("discord_provider_token", currentSession.provider_token);
-      }
+      applySession(currentSession);
       if (initialResolved || event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION") {
         setLoading(false);
       }
@@ -50,14 +84,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             await supabase.auth.signOut({ scope: "local" });
           } catch {}
         }
-        setSession(null);
+        applySession(null);
       } else {
-        setSession(restoredSession);
-        if (restoredSession?.provider_token) {
-          setProviderToken(restoredSession.provider_token);
-          localStorage.setItem("discord_provider_token", restoredSession.provider_token);
-          sessionStorage.setItem("discord_provider_token", restoredSession.provider_token);
-        }
+        applySession(restoredSession);
       }
       const hasAuthParams = window.location.hash?.includes("access_token") || window.location.hash?.includes("refresh_token");
       if (!hasAuthParams) {
@@ -65,32 +94,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     });
 
-    // Quando o cliente volta para a aba/janela após tempo inativo, renova a sessão proativamente
-    const handleVisibilityOrFocus = async () => {
-      if (document.visibilityState === "visible") {
-        try {
-          const { data, error } = await supabase.auth.getSession();
-          if (error && localStorage.getItem("token_session")) {
-            await supabase.auth.signOut({ scope: "local" }).catch(() => {});
-            setSession(null);
-          } else if (data?.session) {
-            setSession(data.session);
-          }
-        } catch {}
+    // Verifica apenas quando a aba volta a ficar visível após >= 60s e se o token estiver perto de expirar,
+    // sem gerar novas referências nem disparar re-renders quando a sessão ainda é a mesma.
+    const handleVisibilityChange = async () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastVisibilityCheckAtRef.current < 60_000) return;
+      lastVisibilityCheckAtRef.current = now;
+
+      const cur = sessionRef.current;
+      const expiresAtMs = cur?.expires_at ? cur.expires_at * 1000 : 0;
+      if (cur && expiresAtMs > now + 120_000) {
+        return; // Sessão atual ainda válida com folga; não precisa consultar nem atualizar estado
       }
+
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error && localStorage.getItem("token_session")) {
+          await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+          applySession(null);
+        } else if (data?.session) {
+          applySession(data.session);
+        }
+      } catch {}
     };
 
-    window.addEventListener("visibilitychange", handleVisibilityOrFocus);
-    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       subscription.unsubscribe();
-      window.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [applySession]);
 
-  const signInWithDiscord = async () => {
+  const signInWithDiscord = useCallback(async () => {
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "discord",
       options: {
@@ -109,17 +146,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } else {
       window.location.assign(data.url);
     }
-  };
+  }, []);
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     localStorage.removeItem("discord_provider_token");
     sessionStorage.removeItem("discord_provider_token");
     setProviderToken(null);
     await supabase.auth.signOut();
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({ session, user: stableUser, loading, providerToken, signInWithDiscord, signOut }),
+    [session, stableUser, loading, providerToken, signInWithDiscord, signOut]
+  );
 
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, loading, providerToken, signInWithDiscord, signOut }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

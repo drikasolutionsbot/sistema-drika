@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useMemo, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./AuthContext";
 import { evaluatePlanAccess, type PlanAccessStatus } from "@/lib/plans";
@@ -54,13 +54,25 @@ const TenantContext = createContext<TenantContextType | undefined>(undefined);
 
 export const TenantProvider = ({ children }: { children: ReactNode }) => {
   const { user } = useAuth();
+  const userId = user?.id ?? null;
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSystemFree, setIsSystemFree] = useState(false);
   const [globalBotBanner, setGlobalBotBanner] = useState<string | null>(null);
+  const tenantRef = useRef<Tenant | null>(null);
+  const lastIdentityRef = useRef<string | null>(null);
 
-  const fetchTenant = async (isRefetch = false): Promise<Tenant | null> => {
-    if (!isRefetch) setLoading(true);
+  const commitTenant = useCallback((next: Tenant | null) => {
+    if (!next && !tenantRef.current) return;
+    if (next && tenantRef.current && JSON.stringify(next) === JSON.stringify(tenantRef.current)) {
+      return;
+    }
+    tenantRef.current = next;
+    setTenant(next);
+  }, []);
+
+  const fetchTenant = useCallback(async (isRefetch = false): Promise<Tenant | null> => {
+    if (!isRefetch && !tenantRef.current) setLoading(true);
 
     // Check token session first (localStorage + 365-day cookie fallback)
     const tokenSession = getTokenSession();
@@ -85,14 +97,14 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
               token: activeToken,
             });
           }
-          setTenant(result);
+          commitTenant(result);
           setLoading(false);
           return result;
         } else {
           // Token foi rotacionado, revogado ou não autorizado: limpa a sessão de token inválida
           clearTokenSession();
-          if (!user) {
-            setTenant(null);
+          if (!userId) {
+            commitTenant(null);
             setLoading(false);
             if (window.location.pathname !== "/login" && window.location.pathname !== "/") {
               window.location.href = "/login";
@@ -104,14 +116,14 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
       } catch {}
     }
 
-    if (!user) { setTenant(null); setLoading(false); return null; }
+    if (!userId) { commitTenant(null); setLoading(false); return null; }
 
     // Get user's first tenant via user_roles
     let resolvedTenantId: string | null = null;
     const { data: roleData } = await supabase
       .from("user_roles")
       .select("tenant_id")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .limit(1)
       .maybeSingle();
 
@@ -119,7 +131,7 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
 
     // Fallback: se o usuário está autenticado via Discord mas não tinha token_session salvo,
     // recupera/vincula a loja automaticamente via login-with-discord
-    if (!resolvedTenantId && user.app_metadata?.provider === "discord") {
+    if (!resolvedTenantId && user?.app_metadata?.provider === "discord") {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         const accessToken = sessionData?.session?.access_token;
@@ -167,17 +179,26 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
           .single();
         result = (data as Tenant | null);
       }
-      setTenant(result);
+      commitTenant(result);
       setLoading(false);
       return result;
     } else {
-      setTenant(null);
+      commitTenant(null);
       setLoading(false);
       return null;
     }
-  };
+  }, [userId, user?.app_metadata?.provider, commitTenant]);
 
-  useEffect(() => { fetchTenant(); }, [user]);
+  useEffect(() => {
+    const tokenTenantId = getTokenSession()?.tenant_id || "";
+    const identityKey = `${userId || "anon"}:${tokenTenantId}`;
+    if (lastIdentityRef.current === identityKey && tenantRef.current) {
+      setLoading(false);
+      return;
+    }
+    lastIdentityRef.current = identityKey;
+    void fetchTenant(Boolean(tenantRef.current));
+  }, [userId, fetchTenant]);
 
   useEffect(() => {
     const fetchConfig = async () => {
@@ -213,7 +234,10 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [tenant?.id, tenant?.discord_guild_id]);
 
-  const planAccess = evaluatePlanAccess(tenant, isSystemFree);
+  const planAccess = useMemo(
+    () => evaluatePlanAccess(tenant, isSystemFree),
+    [tenant, isSystemFree]
+  );
   // Mantém retrocompatibilidade de isPlanExpired (somente quando a tolerância de 2 dias também já expirou)
   const isPlanExpired = planAccess.isExpired && planAccess.isGraceExpired;
 
@@ -236,8 +260,24 @@ export const TenantProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [tenant?.id, tenant?.plan, planAccess.isGraceExpired]);
 
+  const refetchTenant = useCallback(() => fetchTenant(true), [fetchTenant]);
+
+  const contextValue = useMemo(
+    () => ({
+      tenant: effectiveTenant,
+      tenantId: effectiveTenant?.id ?? null,
+      loading,
+      refetch: refetchTenant,
+      isPlanExpired,
+      isSystemFree,
+      globalBotBanner,
+      planAccess,
+    }),
+    [effectiveTenant, loading, refetchTenant, isPlanExpired, isSystemFree, globalBotBanner, planAccess]
+  );
+
   return (
-    <TenantContext.Provider value={{ tenant: effectiveTenant, tenantId: effectiveTenant?.id ?? null, loading, refetch: () => fetchTenant(true), isPlanExpired, isSystemFree, globalBotBanner, planAccess }}>
+    <TenantContext.Provider value={contextValue}>
       {children}
     </TenantContext.Provider>
   );
