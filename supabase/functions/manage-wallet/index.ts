@@ -688,6 +688,7 @@ Deno.serve(async (req) => {
     const { action } = body;
 
     // ─── CRITICAL SECURITY GATE: Lock down all admin_* actions ───
+    let adminCallerUser: any = null;
     if (typeof action === "string" && action.startsWith("admin_")) {
       const authRes = await verifySuperAdminOrServiceRole(req, supabase);
       if (!authRes.authorized) {
@@ -699,6 +700,7 @@ Deno.serve(async (req) => {
           }
         );
       }
+      adminCallerUser = authRes.user || null;
     }
 
     // ─── 1. Get Wallet (Client or Admin) ───
@@ -964,10 +966,28 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Custo operacional cobrado pela Gateway em cada saque aprovado/liquidado (R$ 0,50 por saque)
+      // Custo operacional cobrado pela Gateway em cada saque aprovado/liquidado de clientes (R$ 0,50 por saque)
       const gatewayWithdrawalCostCents = completedWithdrawalsCount * 50;
-      // Lucro Líquido Real da plataforma após deduzir os custos de gateway de cada saque aprovado
-      const netProfitCents = Math.max(0, totalFeesCollectedCents - gatewayWithdrawalCostCents);
+      // Lucro Líquido Acumulado antes dos saques feitos pela própria dona
+      const grossProfitCents = Math.max(0, totalFeesCollectedCents - gatewayWithdrawalCostCents);
+
+      // Soma os saques já feitos (ou em processamento) pela dona na tabela platform_withdrawals
+      let ownerWithdrawnCents = 0;
+      let ownerProcessingCents = 0;
+      let ownerWithdrawalsCount = 0;
+      const { data: ownerWithdrawals } = await supabase
+        .from("platform_withdrawals")
+        .select("amount_cents, status")
+        .in("status", ["completed", "processing"]);
+
+      for (const ow of ownerWithdrawals || []) {
+        if (ow.status === "completed") ownerWithdrawnCents += ow.amount_cents || 0;
+        else if (ow.status === "processing") ownerProcessingCents += ow.amount_cents || 0;
+        ownerWithdrawalsCount += 1;
+      }
+
+      // Lucro Líquido Real Disponível para a dona sacar (já descontando tudo que ela sacou)
+      const netProfitCents = Math.max(0, grossProfitCents - ownerWithdrawnCents - ownerProcessingCents);
 
       // Pending & processing withdrawals count & sum
       const { data: pendingTxs } = await supabase
@@ -994,6 +1014,10 @@ Deno.serve(async (req) => {
             total_fees_collected_cents: totalFeesCollectedCents,
             completed_withdrawals_count: completedWithdrawalsCount,
             gateway_withdrawal_cost_cents: gatewayWithdrawalCostCents,
+            gross_profit_cents: grossProfitCents,
+            owner_withdrawn_cents: ownerWithdrawnCents,
+            owner_processing_cents: ownerProcessingCents,
+            owner_withdrawals_count: ownerWithdrawalsCount,
             net_profit_cents: netProfitCents,
             pending_count: (pendingTxs || []).length,
             pending_amount_cents: pendingAmountCents,
@@ -2036,6 +2060,220 @@ Deno.serve(async (req) => {
           retried_pending: results.length,
           results: allResults,
         }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // ─── 13. Admin Owner Profit Withdrawal (Taxa Zero via MisticPay Central) ───
+    if (action === "admin_owner_withdraw") {
+      const amountCents = Math.round(Number(body?.amount_cents || 0));
+      const pixKey = String(body?.pix_key || "").trim();
+      const pixKeyType = String(body?.pix_key_type || "aleatoria").trim().toLowerCase();
+      const description = cleanOptionalText(body?.description) || "Saque lucro plataforma (Taxa Zero)";
+
+      if (!amountCents || amountCents < 100) {
+        return new Response(
+          JSON.stringify({ error: "Valor mínimo para saque é de R$ 1,00." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (!pixKey) {
+        return new Response(
+          JSON.stringify({ error: "Informe a chave PIX de destino." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (isPixCopiaEColaPayload(pixKey)) {
+        return new Response(
+          JSON.stringify({ error: "Você colou um código PIX Copia e Cola. Informe apenas a chave PIX (CPF, CNPJ, E-mail, Telefone ou Chave Aleatória)." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { data: reserved, error: reserveErr } = await supabase.rpc("reserve_platform_withdrawal", {
+        _admin_user_id: adminCallerUser?.id || null,
+        _amount_cents: amountCents,
+        _pix_key: pixKey,
+        _pix_key_type: pixKeyType,
+        _description: description,
+      });
+
+      if (reserveErr) {
+        return new Response(
+          JSON.stringify({ error: reserveErr.message }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (!reserved || reserved.success === false) {
+        return new Response(
+          JSON.stringify({
+            error: reserved?.error || "Não foi possível reservar o saque de lucro.",
+            available_profit_cents: reserved?.available_profit_cents ?? 0,
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const ownerTxId = reserved.id;
+      let pixResult: any = null;
+      try {
+        const withdrawRes = await fetch(`${SUPABASE_URL}/functions/v1/wallet-pix-withdraw`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${SERVICE_ROLE}`,
+            apikey: SERVICE_ROLE,
+          },
+          body: JSON.stringify({
+            tenant_id: "central",
+            is_platform_withdrawal: true,
+            amount_cents: amountCents,
+            pix_key: pixKey,
+            pix_key_type: pixKeyType,
+            provider_key: "misticpay",
+            description,
+          }),
+        });
+
+        const withdrawData = await withdrawRes.json().catch(() => ({}));
+        if (!withdrawRes.ok || withdrawData.error) {
+          const errMsg = withdrawData?.message || withdrawData?.error || `Erro HTTP ${withdrawRes.status} ao enviar PIX pela MisticPay`;
+          await supabase
+            .from("platform_withdrawals")
+            .update({
+              status: "failed",
+              last_error: String(errMsg).slice(0, 500),
+              updated_at: new Date().toISOString(),
+            } as any)
+            .eq("id", ownerTxId);
+
+          return new Response(
+            JSON.stringify({ error: errMsg }),
+            { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        pixResult = withdrawData;
+      } catch (gwErr: any) {
+        const errMsg = String(gwErr?.message || gwErr || "Falha de comunicação com a MisticPay");
+        await supabase
+          .from("platform_withdrawals")
+          .update({
+            status: "failed",
+            last_error: errMsg.slice(0, 500),
+            updated_at: new Date().toISOString(),
+          } as any)
+          .eq("id", ownerTxId);
+
+        return new Response(
+          JSON.stringify({ error: errMsg }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const confirmedPaid = !pixResult?.pending_confirmation && isTerminalPaidState(pixResult?.status);
+      const nowIso = new Date().toISOString();
+      const updatePayload: Record<string, any> = {
+        status: confirmedPaid ? "completed" : "processing",
+        payment_id: pixResult?.payment_id ? String(pixResult.payment_id) : null,
+        completed_at: confirmedPaid ? nowIso : null,
+        updated_at: nowIso,
+        last_error: null,
+      };
+
+      if (pixResult?.recipient) {
+        if (cleanOptionalText(pixResult.recipient.name)) updatePayload.recipient_name = cleanOptionalText(pixResult.recipient.name);
+        if (cleanOptionalText(pixResult.recipient.document)) updatePayload.recipient_document = cleanOptionalText(pixResult.recipient.document);
+        if (cleanOptionalText(pixResult.recipient.bank_name)) updatePayload.recipient_bank = cleanOptionalText(pixResult.recipient.bank_name);
+        if (cleanOptionalText(pixResult.recipient.ispb)) updatePayload.recipient_ispb = cleanOptionalText(pixResult.recipient.ispb);
+        if (cleanOptionalText(pixResult.recipient.end_to_end_id)) updatePayload.end_to_end_id = cleanOptionalText(pixResult.recipient.end_to_end_id);
+      }
+
+      const { data: updatedWithdrawal } = await supabase
+        .from("platform_withdrawals")
+        .update(updatePayload)
+        .eq("id", ownerTxId)
+        .select("*")
+        .single();
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          withdrawal: updatedWithdrawal,
+          payment_id: pixResult?.payment_id || null,
+          status: updatePayload.status,
+          pending_confirmation: !confirmedPaid,
+          gateway_state: pixResult?.gateway_state || pixResult?.status || "QUEUED",
+          available_profit_after_cents: reserved.available_profit_after_cents ?? 0,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // ─── 14. Admin List & Reconcile Owner Withdrawals ───
+    if (action === "admin_list_owner_withdrawals" || action === "admin_reconcile_owner_withdrawals") {
+      const { data: rows, error: listErr } = await supabase
+        .from("platform_withdrawals")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+
+      if (listErr) {
+        return new Response(
+          JSON.stringify({ error: listErr.message }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const list = rows || [];
+      const processingItems = list.filter((r: any) => r.status === "processing" && r.payment_id);
+
+      if (processingItems.length > 0) {
+        const creds = await fetchMisticPayCentralCreds(supabase);
+        if (creds) {
+          for (const item of processingItems) {
+            const checkRes = await fetchMisticPayTransactionDetails(creds, String(item.payment_id), 1);
+            const nowIso = new Date().toISOString();
+            if (isTerminalPaidState(checkRes.state)) {
+              const patch: Record<string, any> = {
+                status: "completed",
+                completed_at: nowIso,
+                updated_at: nowIso,
+                last_error: null,
+              };
+              if (checkRes.details) {
+                Object.assign(patch, checkRes.details);
+              }
+              const { data: updated } = await supabase
+                .from("platform_withdrawals")
+                .update(patch)
+                .eq("id", item.id)
+                .select("*")
+                .single();
+              if (updated) Object.assign(item, updated);
+            } else if (isTerminalFailedState(checkRes.state)) {
+              const patch: Record<string, any> = {
+                status: "failed",
+                last_error: `Transferência falhou na MisticPay (${checkRes.state}) — lucro retornado para saque`,
+                updated_at: nowIso,
+              };
+              const { data: updated } = await supabase
+                .from("platform_withdrawals")
+                .update(patch)
+                .eq("id", item.id)
+                .select("*")
+                .single();
+              if (updated) Object.assign(item, updated);
+            }
+          }
+        }
+      }
+
+      return new Response(
+        JSON.stringify({ success: true, withdrawals: list }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

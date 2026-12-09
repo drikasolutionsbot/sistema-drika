@@ -88,10 +88,36 @@ interface PlatformMetrics {
   total_fees_collected_cents: number;
   completed_withdrawals_count?: number;
   gateway_withdrawal_cost_cents?: number;
+  gross_profit_cents?: number;
+  owner_withdrawn_cents?: number;
+  owner_processing_cents?: number;
+  owner_withdrawals_count?: number;
   net_profit_cents?: number;
   pending_count: number;
   pending_amount_cents: number;
   pending_net_cents: number;
+}
+
+interface OwnerWithdrawalItem {
+  id: string;
+  admin_user_id: string | null;
+  amount_cents: number;
+  fee_cents: number;
+  net_amount_cents: number;
+  pix_key: string;
+  pix_key_type: string;
+  provider: string;
+  status: "processing" | "completed" | "failed";
+  payment_id: string | null;
+  description: string | null;
+  recipient_name?: string | null;
+  recipient_document?: string | null;
+  recipient_bank?: string | null;
+  recipient_ispb?: string | null;
+  end_to_end_id?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  completed_at: string | null;
 }
 
 interface WithdrawalItem {
@@ -214,6 +240,17 @@ export interface AuditSummary {
 
 const formatBRL = (cents: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format((cents || 0) / 100);
+
+const parseBRLToCents = (raw: string): number => {
+  const cleaned = String(raw || "").trim().replace(/[R$\s]/g, "");
+  if (!cleaned) return 0;
+  const normalized = cleaned.includes(",")
+    ? cleaned.replace(/\./g, "").replace(",", ".")
+    : cleaned;
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num * 100);
+};
 
 // Chime de notificação agradável em Web Audio API nativo (sem depender de arquivos externos)
 const playChimeSound = () => {
@@ -360,6 +397,18 @@ export default function AdminWalletPage() {
   // MisticPay Real Live Balance (API)
   const [misticBalanceCents, setMisticBalanceCents] = useState<number | null>(null);
   const [loadingMisticBalance, setLoadingMisticBalance] = useState(false);
+
+  // Saque da Dona / Plataforma (MisticPay - Taxa Zero)
+  const [ownerWithdrawals, setOwnerWithdrawals] = useState<OwnerWithdrawalItem[]>([]);
+  const [ownerWithdrawModalOpen, setOwnerWithdrawModalOpen] = useState(false);
+  const [ownerWithdrawAmountInput, setOwnerWithdrawAmountInput] = useState("");
+  const [ownerPixKeyInput, setOwnerPixKeyInput] = useState(() => localStorage.getItem("drika_owner_pix_key") || "");
+  const [ownerPixTypeInput, setOwnerPixTypeInput] = useState<"cpf" | "cnpj" | "email" | "telefone" | "aleatoria">(
+    () => (localStorage.getItem("drika_owner_pix_type") as any) || "cpf"
+  );
+  const [ownerWithdrawDescInput, setOwnerWithdrawDescInput] = useState("Saque de lucro da plataforma");
+  const [submittingOwnerWithdraw, setSubmittingOwnerWithdraw] = useState(false);
+  const [reconcilingOwnerWithdrawals, setReconcilingOwnerWithdrawals] = useState(false);
 
   // Dynamic Split Fees & Withdrawal Rules configured by owner
   const [splitFixedFeeCents, setSplitFixedFeeCents] = useState<number>(100);
@@ -625,7 +674,7 @@ export default function AdminWalletPage() {
     }
 
     try {
-      const [mSettled, wSettled, wlSettled, aSettled, sSettled, cfgSettled] = await Promise.allSettled([
+      const [mSettled, wSettled, wlSettled, aSettled, sSettled, cfgSettled, ownerWdSettled] = await Promise.allSettled([
         supabase.functions.invoke("manage-wallet", { body: { action: "admin_metrics" } }),
         supabase.functions.invoke("manage-wallet", { body: { action: "admin_list_withdrawals", status: "all" } }),
         supabase.functions.invoke("manage-wallet", { body: { action: "admin_list_wallets" } }),
@@ -636,6 +685,7 @@ export default function AdminWalletPage() {
           .select("split_fixed_fee_cents, split_percent_fee, min_withdrawal_cents, withdrawal_fee_cents, weekly_free_withdrawals")
           .limit(1)
           .maybeSingle(),
+        supabase.functions.invoke("manage-wallet", { body: { action: "admin_list_owner_withdrawals" } }),
       ]);
 
       // 1. Metrics
@@ -698,6 +748,19 @@ export default function AdminWalletPage() {
         if (typeof landingCfg.weekly_free_withdrawals === "number") {
           setWeeklyFreeWithdrawals(landingCfg.weekly_free_withdrawals);
           setEditWeeklyFreeInput(String(landingCfg.weekly_free_withdrawals));
+        }
+      }
+
+      // 7. Owner Platform Profit Withdrawals
+      if (ownerWdSettled.status === "fulfilled" && Array.isArray(ownerWdSettled.value.data?.withdrawals)) {
+        const list: OwnerWithdrawalItem[] = ownerWdSettled.value.data.withdrawals;
+        setOwnerWithdrawals(list);
+        const lastValid = list.find((it) => it.pix_key && it.status !== "failed") || list[0];
+        if (lastValid) {
+          setOwnerPixKeyInput((prev) => prev || lastValid.pix_key);
+          if (lastValid.pix_key_type) {
+            setOwnerPixTypeInput((prev) => prev || (lastValid.pix_key_type as any));
+          }
         }
       }
     } catch (err: any) {
@@ -798,6 +861,11 @@ export default function AdminWalletPage() {
       .on(
         "postgres_changes" as any,
         { event: "*", schema: "public", table: "wallets" },
+        scheduleSilentRefresh
+      )
+      .on(
+        "postgres_changes" as any,
+        { event: "*", schema: "public", table: "platform_withdrawals" },
         scheduleSilentRefresh
       )
       .on(
@@ -1056,20 +1124,171 @@ export default function AdminWalletPage() {
     return completedWithdrawalsCount * 50; // R$ 0,50 por saque aprovado
   }, [metrics, completedWithdrawalsCount]);
 
-  // ── Meu Lucro Líquido Real: taxas brutas arrecadadas MENOS o custo de gateway dos saques aprovados (R$ 0,50/saque)
-  const platformProfitCents = useMemo(() => {
-    if (typeof metrics?.net_profit_cents === "number") {
-      return metrics.net_profit_cents;
+  // ── Lucro Líquido Acumulado (taxas brutas MENOS custo PIX de saques dos lojistas)
+  const grossPlatformProfitCents = useMemo(() => {
+    if (typeof metrics?.gross_profit_cents === "number") {
+      return metrics.gross_profit_cents;
     }
     const gross = metrics?.total_fees_collected_cents || 0;
     return Math.max(0, gross - gatewayWithdrawalCostCents);
   }, [metrics, gatewayWithdrawalCostCents]);
+
+  const ownerWithdrawnCents = metrics?.owner_withdrawn_cents || 0;
+  const ownerProcessingCents = metrics?.owner_processing_cents || 0;
+
+  // ── Lucro Líquido Disponível para Saque da Dona (já descontado o que ela já sacou/em processamento)
+  const platformProfitCents = useMemo(() => {
+    if (typeof metrics?.net_profit_cents === "number") {
+      return metrics.net_profit_cents;
+    }
+    return Math.max(0, grossPlatformProfitCents - ownerWithdrawnCents - ownerProcessingCents);
+  }, [metrics, grossPlatformProfitCents, ownerWithdrawnCents, ownerProcessingCents]);
 
   // ── Saldo comprometido: dinheiro dos clientes que ainda está na plataforma
   // (saldo livre nas carteiras + em saque bloqueado aguardando PIX)
   const clientsCommittedCents = useMemo(() => {
     return (metrics?.total_balance_cents || 0) + (metrics?.total_locked_cents || 0);
   }, [metrics]);
+
+  // Máximo seguro sem encostar no saldo comprometido dos clientes (quando API MisticPay está carregada)
+  const safeOwnerMaxCents = useMemo(() => {
+    if (typeof misticBalanceCents !== "number") return platformProfitCents;
+    return Math.max(0, Math.min(platformProfitCents, misticBalanceCents - clientsCommittedCents));
+  }, [platformProfitCents, misticBalanceCents, clientsCommittedCents]);
+
+  const physicalOwnerMaxCents = useMemo(() => {
+    if (typeof misticBalanceCents !== "number") return platformProfitCents;
+    return Math.max(0, Math.min(platformProfitCents, misticBalanceCents));
+  }, [platformProfitCents, misticBalanceCents]);
+
+  const openOwnerWithdrawModal = () => {
+    const suggested = safeOwnerMaxCents > 0 ? safeOwnerMaxCents : physicalOwnerMaxCents;
+    if (suggested >= 100) {
+      setOwnerWithdrawAmountInput((suggested / 100).toFixed(2).replace(".", ","));
+    } else {
+      setOwnerWithdrawAmountInput("");
+    }
+    setOwnerWithdrawModalOpen(true);
+  };
+
+  const handleOwnerWithdrawSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amountCents = parseBRLToCents(ownerWithdrawAmountInput);
+    const cleanKey = ownerPixKeyInput.trim();
+
+    if (!amountCents || amountCents < 100) {
+      toast({
+        title: "Valor inválido",
+        description: "Informe um valor de no mínimo R$ 1,00 para saque.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (amountCents > platformProfitCents) {
+      toast({
+        title: "Valor acima do lucro disponível",
+        description: `Você possui ${formatBRL(platformProfitCents)} de lucro líquido disponível para saque.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    if (typeof misticBalanceCents === "number" && amountCents > misticBalanceCents) {
+      toast({
+        title: "Saldo insuficiente na MisticPay",
+        description: `A conta MisticPay possui atualmente ${formatBRL(misticBalanceCents)}.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!cleanKey) {
+      toast({
+        title: "Chave PIX obrigatória",
+        description: "Informe sua chave PIX para receber a transferência.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (/^000201/i.test(cleanKey)) {
+      toast({
+        title: "Chave PIX inválida",
+        description: "Você colou um código PIX Copia e Cola. Informe uma chave PIX (CPF, CNPJ, E-mail, Telefone ou Aleatória).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setSubmittingOwnerWithdraw(true);
+    try {
+      localStorage.setItem("drika_owner_pix_key", cleanKey);
+      localStorage.setItem("drika_owner_pix_type", ownerPixTypeInput);
+
+      const res = await supabase.functions.invoke("manage-wallet", {
+        body: {
+          action: "admin_owner_withdraw",
+          amount_cents: amountCents,
+          pix_key: cleanKey,
+          pix_key_type: ownerPixTypeInput,
+          description: ownerWithdrawDescInput.trim() || "Saque lucro plataforma (Taxa Zero)",
+        },
+      });
+
+      if (res.error) {
+        let msg = res.error.message;
+        try {
+          const errBody = await res.error.context?.json();
+          if (errBody?.error) msg = errBody.error;
+        } catch { /* fallback */ }
+        throw new Error(msg);
+      }
+      if (res.data?.error) throw new Error(res.data.error);
+
+      const pending = Boolean(res.data?.pending_confirmation);
+      toast({
+        title: pending ? "Saque enviado para processamento PIX!" : "Saque de Lucro Realizado!",
+        description: pending
+          ? `${formatBRL(amountCents)} (Taxa R$ 0,00) enviado à MisticPay para ${cleanKey}. O lucro já foi descontado e será confirmado pelo banco em instantes.`
+          : `${formatBRL(amountCents)} transferido via PIX sem taxas para ${cleanKey}. Lucro atualizado!`,
+      });
+
+      setOwnerWithdrawModalOpen(false);
+      await loadData(true);
+    } catch (err: any) {
+      toast({
+        title: "Falha ao sacar lucro pela MisticPay",
+        description: err?.message || "Erro ao processar saque via PIX",
+        variant: "destructive",
+      });
+    } finally {
+      setSubmittingOwnerWithdraw(false);
+    }
+  };
+
+  const handleReconcileOwnerWithdrawals = async () => {
+    setReconcilingOwnerWithdrawals(true);
+    try {
+      const res = await supabase.functions.invoke("manage-wallet", {
+        body: { action: "admin_reconcile_owner_withdrawals" },
+      });
+      if (res.error) throw res.error;
+      if (res.data?.error) throw new Error(res.data.error);
+      if (Array.isArray(res.data?.withdrawals)) {
+        setOwnerWithdrawals(res.data.withdrawals);
+      }
+      await loadData(true, true);
+      toast({
+        title: "Status sincronizado com a MisticPay!",
+        description: "Os saques em processamento foram verificados na API.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Erro ao sincronizar saques",
+        description: err?.message || "Falha ao consultar MisticPay",
+        variant: "destructive",
+      });
+    } finally {
+      setReconcilingOwnerWithdrawals(false);
+    }
+  };
 
   // ── Total físico custodiado pela plataforma
   const totalInVaultCents = useMemo(() => platformProfitCents + clientsCommittedCents, [platformProfitCents, clientsCommittedCents]);
@@ -1454,6 +1673,16 @@ export default function AdminWalletPage() {
           </div>
 
           <Button
+            type="button"
+            size="sm"
+            onClick={openOwnerWithdrawModal}
+            className="gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold shadow-lg shadow-emerald-950/40"
+          >
+            <ArrowUpRight className="h-4 w-4" />
+            Sacar Lucro (Taxa Zero)
+          </Button>
+
+          <Button
             variant="outline"
             size="sm"
             onClick={() => setRulesModalOpen(true)}
@@ -1557,35 +1786,37 @@ export default function AdminWalletPage() {
           </div>
         </div>
 
-        {/* Card: Meu Lucro Líquido Real (Plataforma pode sacar) */}
+        {/* Card: Meu Lucro Líquido Real (Plataforma pode sacar sem taxa) */}
         <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/60 via-[#0b1324] to-[#070b14] p-5 shadow-lg">
           <div className="absolute -top-10 -right-10 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
           <div className="flex items-start justify-between relative z-10">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400/80 flex items-center gap-1.5">
                 <Coins className="h-3.5 w-3.5" />
-                Meu Lucro Líquido Real
+                Lucro Disponível (Pode Sacar)
               </p>
               <p className="mt-2 text-3xl font-black text-emerald-400 font-mono tracking-tight">
                 {showBalance ? formatBRL(platformProfitCents) : "R$ ••••"}
               </p>
               <p className="mt-1.5 text-[10px] text-slate-300">
-                {gatewayWithdrawalCostCents > 0 ? (
-                  <span>
-                    Bruto: <strong className="text-white">{formatBRL(metrics?.total_fees_collected_cents || 0)}</strong> • Custo PIX: <strong className="text-rose-400">-{formatBRL(gatewayWithdrawalCostCents)}</strong> ({completedWithdrawalsCount} saque{completedWithdrawalsCount !== 1 ? "s" : ""})
-                  </span>
-                ) : (
-                  <span>{formatBRL(splitFixedFeeCents)} fixo + {splitPercentFee}% da plataforma retidos a cada venda</span>
-                )}
+                Acumulado: <strong className="text-white">{showBalance ? formatBRL(grossPlatformProfitCents) : "••••"}</strong>
+                {" "}• Já sacado: <strong className="text-amber-300">{showBalance ? `-${formatBRL(ownerWithdrawnCents + ownerProcessingCents)}` : "••••"}</strong>
               </p>
             </div>
             <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/20">
               <TrendingUp className="h-5 w-5 text-emerald-400" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-emerald-500/10 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>Custo Gateway Saques (-R$ 0,50/saque):</span>
-            <span className="font-semibold text-rose-400">-{formatBRL(gatewayWithdrawalCostCents)}</span>
+          <div className="mt-4 pt-3 border-t border-emerald-500/10 text-[11px] text-slate-400 flex items-center justify-between gap-2">
+            <span>Taxa p/ dona: <strong className="text-emerald-400">R$ 0,00</strong></span>
+            <button
+              type="button"
+              onClick={openOwnerWithdrawModal}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 hover:text-white border border-emerald-500/30 font-bold text-[11px] transition-colors"
+            >
+              <ArrowUpRight className="h-3 w-3" />
+              Sacar via PIX
+            </button>
           </div>
         </div>
 
@@ -1871,23 +2102,32 @@ export default function AdminWalletPage() {
 
         {/* Card: Detalhamento de Lucro Admin */}
         <Card className="lg:col-span-6 border-emerald-500/20 bg-[#0a0f1d] shadow-lg">
-          <CardHeader className="pb-3 border-b border-slate-800/60">
+          <CardHeader className="pb-3 border-b border-slate-800/60 flex flex-row items-center justify-between gap-2">
             <CardTitle className="text-base font-bold text-white flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-emerald-400" />
               Detalhamento do Lucro da Plataforma
             </CardTitle>
+            <Button
+              type="button"
+              size="sm"
+              onClick={openOwnerWithdrawModal}
+              className="h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+              Sacar Lucro
+            </Button>
           </CardHeader>
           <CardContent className="pt-5 space-y-3">
             {/* Lucro atual confirmado */}
             <div className="rounded-xl border border-emerald-500/20 bg-emerald-950/20 p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-[10px] uppercase text-emerald-400/70 font-semibold tracking-wider">Lucro Líquido Real (Já Ganho)</p>
+                  <p className="text-[10px] uppercase text-emerald-400/70 font-semibold tracking-wider">Lucro Líquido Disponível (Pode Sacar Sem Taxa)</p>
                   <p className="text-2xl font-black text-emerald-400 font-mono mt-1">
                     {showBalance ? formatBRL(platformProfitCents) : "R$ ••••"}
                   </p>
                   <p className="text-[10px] text-slate-400 mt-0.5">
-                    Taxas brutas: {formatBRL(metrics?.total_fees_collected_cents || 0)} • Custo Gateway: -{formatBRL(gatewayWithdrawalCostCents)}
+                    Taxas brutas: {formatBRL(metrics?.total_fees_collected_cents || 0)} • Custo Gateway: -{formatBRL(gatewayWithdrawalCostCents)} • Já sacado: -{formatBRL(ownerWithdrawnCents + ownerProcessingCents)}
                   </p>
                 </div>
                 <Coins className="h-8 w-8 text-emerald-400/40" />
@@ -1915,15 +2155,21 @@ export default function AdminWalletPage() {
             {/* Resumo de saques & Custo de Gateway */}
             <div className="rounded-xl border border-slate-800 bg-[#070b14] p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <p className="text-slate-400">Saques já liquidados (PIX enviados):</p>
+                <p className="text-slate-400">Saques de clientes liquidados (PIX enviados):</p>
                 <p className="font-extrabold text-purple-300">{showBalance ? formatBRL(metrics?.total_withdrawn_cents || 0) : "••••"} ({completedWithdrawalsCount} PIX)</p>
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
-                <p className="text-slate-400">Custo Gateway MisticPay (-R$ 0,50/saque):</p>
+                <p className="text-slate-400">Custo Gateway MisticPay (-R$ 0,50/saque cliente):</p>
                 <p className="font-extrabold text-rose-400">{showBalance ? `-${formatBRL(gatewayWithdrawalCostCents)}` : "••••"}</p>
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
-                <p className="font-bold text-slate-200">Lucro Líquido Real (Pode Sacar):</p>
+                <p className="text-slate-400">Lucro já sacado pela Dona (Taxa R$ 0,00):</p>
+                <p className="font-extrabold text-amber-300">
+                  {showBalance ? `-${formatBRL(ownerWithdrawnCents + ownerProcessingCents)}` : "••••"} ({ownerWithdrawals.filter((w) => w.status !== "failed").length} saque{ownerWithdrawals.filter((w) => w.status !== "failed").length !== 1 ? "s" : ""})
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <p className="font-bold text-slate-200">Lucro Disponível Agora (Pode Sacar):</p>
                 <p className="font-black text-emerald-400 text-sm">{showBalance ? formatBRL(platformProfitCents) : "••••"}</p>
               </div>
             </div>
@@ -1949,6 +2195,15 @@ export default function AdminWalletPage() {
             {approvedWithdrawals.length > 0 && (
               <Badge className="ml-1 px-1.5 py-0 text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
                 {approvedWithdrawals.length}
+              </Badge>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="owner_withdrawals" className="gap-2 relative data-[state=active]:bg-[#0a0f1d] text-xs">
+            <Coins className="h-4 w-4 text-emerald-400" />
+            Saques da Dona (Lucro)
+            {ownerWithdrawals.length > 0 && (
+              <Badge className="ml-1 px-1.5 py-0 text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                {ownerWithdrawals.length}
               </Badge>
             )}
           </TabsTrigger>
@@ -2749,6 +3004,160 @@ export default function AdminWalletPage() {
                     </div>
                   )}
                 </>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab: Saques da Dona / Lucro da Plataforma (Taxa Zero) */}
+        <TabsContent value="owner_withdrawals" className="space-y-4">
+          <Card className="border-emerald-500/20 bg-[#0a0f1d] shadow-lg">
+            <CardHeader className="border-b border-slate-800/60 pb-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="text-lg font-bold flex items-center gap-2 text-white">
+                    <Coins className="h-5 w-5 text-emerald-400" />
+                    Saques do Lucro da Plataforma (Taxa Zero)
+                  </CardTitle>
+                  <CardDescription className="text-slate-400 text-xs">
+                    Retire seu lucro acumulado direto da MisticPay Central sem cobrança de taxa e com desconto automático no lucro exibido.
+                  </CardDescription>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={reconcilingOwnerWithdrawals}
+                    onClick={handleReconcileOwnerWithdrawals}
+                    className="h-9 text-xs gap-1.5 border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                  >
+                    <RefreshCw className={cn("h-3.5 w-3.5", reconcilingOwnerWithdrawals && "animate-spin")} />
+                    {reconcilingOwnerWithdrawals ? "Sincronizando..." : "Sincronizar Status MisticPay"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openOwnerWithdrawModal}
+                    className="h-9 text-xs gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold"
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    Novo Saque de Lucro
+                  </Button>
+                </div>
+              </div>
+            </CardHeader>
+
+            <CardContent className="p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl border border-slate-800 bg-[#070b14] p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Lucro Líquido Acumulado</p>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {showBalance ? formatBRL(grossPlatformProfitCents) : "R$ ••••"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-amber-500/20 bg-amber-950/10 p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-amber-400/80 font-semibold">Total Já Sacado (Dona)</p>
+                  <p className="text-lg font-black text-amber-300 font-mono mt-1">
+                    {showBalance ? formatBRL(ownerWithdrawnCents + ownerProcessingCents) : "R$ ••••"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3.5">
+                  <p className="text-[10px] uppercase tracking-wider text-emerald-400 font-semibold">Disponível Para Saque (Taxa R$ 0,00)</p>
+                  <p className="text-lg font-black text-emerald-400 font-mono mt-1">
+                    {showBalance ? formatBRL(platformProfitCents) : "R$ ••••"}
+                  </p>
+                </div>
+              </div>
+
+              {ownerWithdrawals.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-800 p-10 text-center space-y-3">
+                  <Coins className="h-10 w-10 text-emerald-400/40 mx-auto" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-200">Nenhum saque da dona realizado ainda</p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Clique em &ldquo;Novo Saque de Lucro&rdquo; para transferir seu saldo da MisticPay direto para seu PIX sem taxa.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {ownerWithdrawals.map((ow) => (
+                    <div
+                      key={ow.id}
+                      className="rounded-xl border border-slate-800 bg-[#070b14] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-black font-mono text-white">
+                            {showBalance ? formatBRL(ow.amount_cents) : "R$ ••••"}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "text-[10px] font-bold",
+                              ow.status === "completed"
+                                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                : ow.status === "processing"
+                                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                            )}
+                          >
+                            {ow.status === "completed" ? "Pago via PIX" : ow.status === "processing" ? "Processando MisticPay" : "Falhou (Estornado)"}
+                          </Badge>
+                          <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-400 border-emerald-500/20">
+                            Taxa: R$ 0,00
+                          </Badge>
+                        </div>
+
+                        <p className="text-xs text-slate-300 truncate">
+                          Chave PIX ({String(ow.pix_key_type || "PIX").toUpperCase()}):{" "}
+                          <span className="font-mono text-white">{ow.pix_key}</span>
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                          <span>{format(parseISO(ow.created_at), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR })}</span>
+                          {ow.recipient_name && (
+                            <span className="text-emerald-300 font-medium">Favorecido: {ow.recipient_name}</span>
+                          )}
+                          {ow.payment_id && (
+                            <span className="font-mono text-slate-500">ID: {ow.payment_id}</span>
+                          )}
+                          {ow.end_to_end_id && (
+                            <span className="font-mono text-slate-500">E2E: {ow.end_to_end_id}</span>
+                          )}
+                        </div>
+
+                        {ow.last_error && ow.status === "failed" && (
+                          <p className="text-[11px] text-rose-400 mt-1">{ow.last_error}</p>
+                        )}
+                      </div>
+
+                      {ow.payment_id && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleCopyPixKey(ow.end_to_end_id || ow.payment_id || ow.id, `owner-${ow.id}`)}
+                          className="h-8 text-xs border-slate-800 bg-slate-900 text-slate-300 hover:text-white shrink-0"
+                        >
+                          {copiedKeyId === `owner-${ow.id}` ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-400 mr-1" />
+                              Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5 mr-1" />
+                              Copiar ID
+                            </>
+                          )}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>
@@ -4400,6 +4809,179 @@ Data: ${selectedAuditSale.created_at}`;
               </DialogFooter>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── Modal de Saque da Dona (Lucro da Plataforma - Taxa Zero) ─── */}
+      <Dialog open={ownerWithdrawModalOpen} onOpenChange={setOwnerWithdrawModalOpen}>
+        <DialogContent className="sm:max-w-lg border-emerald-500/30 bg-[#0a0f1d] text-white">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold text-white">
+              <Coins className="h-5 w-5 text-emerald-400" />
+              Sacar Lucro da Plataforma (MisticPay)
+            </DialogTitle>
+            <DialogDescription className="text-slate-400 text-xs">
+              Transfira seu lucro disponível direto da conta MisticPay Central para seu PIX, com taxa zero (R$ 0,00) e desconto automático do lucro exibido.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleOwnerWithdrawSubmit} className="space-y-4 py-2">
+            {/* Resumo de saldos */}
+            <div className="rounded-xl border border-slate-800 bg-[#070b14] p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Lucro Disponível p/ Saque:</span>
+                <span className="font-mono font-black text-emerald-400 text-sm">
+                  {formatBRL(platformProfitCents)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <span className="text-slate-400">Saldo Real API MisticPay:</span>
+                <span className="font-mono font-bold text-purple-300">
+                  {typeof misticBalanceCents === "number" ? formatBRL(misticBalanceCents) : "Consultando..."}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <span className="text-slate-400">Comprometido dos Clientes:</span>
+                <span className="font-mono font-semibold text-amber-300">
+                  {formatBRL(clientsCommittedCents)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <span className="text-slate-400">Taxa de Saque (Dona):</span>
+                <span className="font-bold text-emerald-400">R$ 0,00 (Isenta)</span>
+              </div>
+            </div>
+
+            {/* Aviso preventivo caso valor encoste no saldo comprometido dos clientes */}
+            {typeof misticBalanceCents === "number" &&
+              parseBRLToCents(ownerWithdrawAmountInput) > safeOwnerMaxCents &&
+              parseBRLToCents(ownerWithdrawAmountInput) <= physicalOwnerMaxCents && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3 flex items-start gap-2.5 text-xs text-amber-200">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Atenção: o máximo sem tocar no saldo comprometido dos clientes na MisticPay é{" "}
+                    <strong>{formatBRL(safeOwnerMaxCents)}</strong> (caso já tenha havido saques manuais direto no app da MisticPay antes).
+                  </span>
+                </div>
+              )}
+
+            {/* Valor */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="ownerWithdrawAmount" className="text-xs font-semibold text-slate-200">
+                  Valor do Saque (R$)
+                </Label>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { label: "50%", val: Math.floor(physicalOwnerMaxCents * 0.5) },
+                    { label: "Seguro", val: safeOwnerMaxCents },
+                    { label: "Máx Lucro", val: physicalOwnerMaxCents },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={preset.val < 100}
+                      onClick={() => setOwnerWithdrawAmountInput((preset.val / 100).toFixed(2).replace(".", ","))}
+                      className="px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-900/60 text-[10px] font-semibold text-slate-300 hover:text-emerald-300 border border-slate-700 disabled:opacity-40 transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="relative">
+                <span className="absolute left-3 top-2.5 text-sm text-slate-400 font-semibold">R$</span>
+                <Input
+                  id="ownerWithdrawAmount"
+                  placeholder="0,00"
+                  value={ownerWithdrawAmountInput}
+                  onChange={(e) => setOwnerWithdrawAmountInput(e.target.value)}
+                  className="pl-9 font-mono font-bold text-base border-slate-800 bg-[#070b14] text-white"
+                  required
+                />
+              </div>
+              {parseBRLToCents(ownerWithdrawAmountInput) >= 100 && (
+                <p className="text-[11px] text-emerald-400">
+                  Você receberá exatos <strong>{formatBRL(parseBRLToCents(ownerWithdrawAmountInput))}</strong> na sua conta (Taxa R$ 0,00).
+                </p>
+              )}
+            </div>
+
+            {/* Tipo e Chave PIX */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-200">Tipo da Chave</Label>
+                <Select value={ownerPixTypeInput} onValueChange={(v: any) => setOwnerPixTypeInput(v)}>
+                  <SelectTrigger className="border-slate-800 bg-[#070b14] text-white text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-slate-800 bg-[#0a0f1d] text-white">
+                    <SelectItem value="cpf">CPF</SelectItem>
+                    <SelectItem value="cnpj">CNPJ</SelectItem>
+                    <SelectItem value="email">E-mail</SelectItem>
+                    <SelectItem value="telefone">Telefone</SelectItem>
+                    <SelectItem value="aleatoria">Chave Aleatória</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="sm:col-span-2 space-y-1.5">
+                <Label htmlFor="ownerPixKey" className="text-xs font-semibold text-slate-200">
+                  Chave PIX de Destino
+                </Label>
+                <Input
+                  id="ownerPixKey"
+                  placeholder="Digite sua chave PIX..."
+                  value={ownerPixKeyInput}
+                  onChange={(e) => setOwnerPixKeyInput(e.target.value)}
+                  className="font-mono text-xs border-slate-800 bg-[#070b14] text-white"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Descrição opcional */}
+            <div className="space-y-1.5">
+              <Label htmlFor="ownerWithdrawDesc" className="text-xs font-semibold text-slate-200">
+                Descrição (Opcional)
+              </Label>
+              <Input
+                id="ownerWithdrawDesc"
+                placeholder="Ex: Retirada de lucro semanal"
+                value={ownerWithdrawDescInput}
+                onChange={(e) => setOwnerWithdrawDescInput(e.target.value)}
+                className="text-xs border-slate-800 bg-[#070b14] text-white"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setOwnerWithdrawModalOpen(false)}
+                disabled={submittingOwnerWithdraw}
+                className="border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={submittingOwnerWithdraw || platformProfitCents < 100}
+                className="gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs"
+              >
+                {submittingOwnerWithdraw ? (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    Enviando PIX na MisticPay...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    Confirmar Saque Sem Taxa
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

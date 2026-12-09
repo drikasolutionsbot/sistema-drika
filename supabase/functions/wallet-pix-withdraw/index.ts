@@ -19,6 +19,7 @@ interface WithdrawBody {
   provider_key: string; // efi | misticpay
   description?: string;
   existing_tx_id?: string;
+  is_platform_withdrawal?: boolean;
 }
 
 export interface RecipientInfo {
@@ -585,10 +586,12 @@ Deno.serve(async (req) => {
       }
     } catch { /* non-blocking — gateway will reject if truly insufficient */ }
 
-    // If existing_tx_id is provided, use it; otherwise insert tx in 'processing' state
+    const isPlatformWithdrawal = Boolean(body.is_platform_withdrawal) || tenant_id === "central";
+
+    // If existing_tx_id is provided, use it; otherwise insert tx in 'processing' state (skipped for platform withdrawals)
     const keyType = body.pix_key_type || detectKeyType(pix_key);
-    let txId = body.existing_tx_id;
-    if (!txId) {
+    let txId = isPlatformWithdrawal ? undefined : body.existing_tx_id;
+    if (!isPlatformWithdrawal && !txId) {
       const { data: tx, error: txErr } = await supabase
         .from("wallet_transactions")
         .insert({
@@ -609,7 +612,7 @@ Deno.serve(async (req) => {
     // ANTI DUPLO-PAGAMENTO: trava atômica da transação antes de chamar a gateway.
     // Só quem conseguir marcar payment_id = PROCESSING-<ts> (de NULL) pode pagar.
     let claimMarker: string | null = null;
-    if (body.existing_tx_id) {
+    if (!isPlatformWithdrawal && body.existing_tx_id) {
       const marker = `PROCESSING-${Date.now()}`;
       const { data: claimed } = await supabase
         .from("wallet_transactions")
@@ -703,7 +706,7 @@ Deno.serve(async (req) => {
           .eq("id", txId)
           .eq("payment_id", claimMarker);
       }
-      if (!body.existing_tx_id && txId) {
+      if (!isPlatformWithdrawal && !body.existing_tx_id && txId) {
         await supabase
           .from("wallet_transactions")
           .update({
@@ -729,7 +732,7 @@ Deno.serve(async (req) => {
             String(result.status || "").toUpperCase()
           );
 
-    if (txId) {
+    if (!isPlatformWithdrawal && txId) {
       if (confirmedPaid) {
         await supabase.rpc("approve_wallet_withdrawal", {
           _tx_id: txId,
@@ -770,7 +773,7 @@ Deno.serve(async (req) => {
           console.warn("[wallet-pix-withdraw] non-blocking recipient persist error:", recErr);
         }
       }
-    } else if (confirmedPaid) {
+    } else if (!isPlatformWithdrawal && confirmedPaid) {
       const { data: w } = await supabase
         .from("wallets").select("total_withdrawn_cents").eq("tenant_id", tenant_id).maybeSingle();
       if (w) {

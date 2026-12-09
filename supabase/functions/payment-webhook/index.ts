@@ -439,7 +439,17 @@ async function handleMisticPay(body: any, tenantId: string, supabase: any) {
       .eq("type", "withdrawal")
       .maybeSingle();
 
+    let pTx: { id: string; status: string; payment_id: string | null } | null = null;
     if (!wTx) {
+      const { data: foundPlatform } = await supabase
+        .from("platform_withdrawals")
+        .select("id, status, payment_id")
+        .eq("payment_id", String(transactionId))
+        .maybeSingle();
+      pTx = foundPlatform;
+    }
+
+    if (!wTx && !pTx) {
       return { handled: false, reason: `Withdrawal not found for transactionId=${transactionId}` };
     }
 
@@ -482,24 +492,57 @@ async function handleMisticPay(body: any, tenantId: string, supabase: any) {
     const e2e = verifiedTx?.endToEndId || verifiedTx?.end_to_end_id || data?.endToEndId;
     if (e2e) patch.end_to_end_id = String(e2e).trim();
 
+    if (pTx) {
+      const nowIso = new Date().toISOString();
+      if (["COMPLETO", "COMPLETED", "PAID", "APROVADO", "APROVADA", "CONCLUIDO", "CONCLUIDA", "SETTLED", "EFFECTED"].includes(verifiedState)) {
+        await supabase
+          .from("platform_withdrawals")
+          .update({
+            ...patch,
+            status: "completed",
+            completed_at: nowIso,
+            updated_at: nowIso,
+            last_error: null,
+          } as any)
+          .eq("id", pTx.id);
+      } else if (["FALHA", "FALHOU", "FAILED", "FAIL", "CANCELADO", "CANCELADA", "CANCELED", "CANCELLED", "RECUSADO", "RECUSADA", "ESTORNADO", "ESTORNADA", "REVERTED", "REJEITADO", "REJEITADA", "REJECTED", "ERRO", "ERROR"].includes(verifiedState)) {
+        await supabase
+          .from("platform_withdrawals")
+          .update({
+            ...patch,
+            status: "failed",
+            last_error: `PIX recusado/falhou na MisticPay (${verifiedState}) — saldo retornado ao lucro disponível`,
+            updated_at: nowIso,
+          } as any)
+          .eq("id", pTx.id);
+      } else if (Object.keys(patch).length > 0) {
+        await supabase
+          .from("platform_withdrawals")
+          .update({ ...patch, updated_at: nowIso } as any)
+          .eq("id", pTx.id);
+      }
+
+      return { handled: true, platform_withdrawal_id: pTx.id, payment_id: String(transactionId), state: verifiedState };
+    }
+
     if (["COMPLETO", "COMPLETED", "PAID", "APROVADO", "APROVADA", "CONCLUIDO", "CONCLUIDA"].includes(verifiedState)) {
-      if (wTx.status === "pending" || wTx.status === "processing") {
+      if (wTx!.status === "pending" || wTx!.status === "processing") {
         await supabase.rpc("approve_wallet_withdrawal", {
-          _tx_id: wTx.id,
+          _tx_id: wTx!.id,
           _admin_notes: "Saque PIX confirmado via webhook MisticPay",
         });
       }
     } else if (["FALHA", "FALHOU", "FAILED", "FAIL", "CANCELADO", "CANCELADA", "CANCELED", "CANCELLED", "RECUSADO", "RECUSADA", "ESTORNADO", "ESTORNADA", "REVERTED", "REJEITADO", "REJEITADA", "REJECTED", "ERRO", "ERROR"].includes(verifiedState)) {
       const failReason = `PIX recusado/falhou na MisticPay (${verifiedState}) — saldo estornado automaticamente`;
-      if (wTx.status === "pending" || wTx.status === "processing") {
+      if (wTx!.status === "pending" || wTx!.status === "processing") {
         await supabase.rpc("reject_wallet_withdrawal", {
-          _tx_id: wTx.id,
+          _tx_id: wTx!.id,
           _rejection_reason: failReason,
         });
-      } else if (wTx.status === "completed") {
+      } else if (wTx!.status === "completed") {
         // Permite correção segura se um webhook posterior (ou "Reenviar Webhook") confirmar FALHA
         await supabase.rpc("refund_failed_completed_withdrawal", {
-          _tx_id: wTx.id,
+          _tx_id: wTx!.id,
           _rejection_reason: failReason,
         });
       }
@@ -507,13 +550,13 @@ async function handleMisticPay(body: any, tenantId: string, supabase: any) {
 
     if (Object.keys(patch).length > 0) {
       try {
-        await supabase.from("wallet_transactions").update(patch as any).eq("id", wTx.id);
+        await supabase.from("wallet_transactions").update(patch as any).eq("id", wTx!.id);
       } catch (err) {
         console.warn("[payment-webhook] non-blocking recipient save error:", err);
       }
     }
 
-    return { handled: true, withdrawal_tx_id: wTx.id, payment_id: String(transactionId), state: verifiedState };
+    return { handled: true, withdrawal_tx_id: wTx!.id, payment_id: String(transactionId), state: verifiedState };
   }
 
   if (transactionType && transactionType !== "DEPOSITO" && transactionType !== "CASHIN" && transactionType !== "PIX_IN") {
