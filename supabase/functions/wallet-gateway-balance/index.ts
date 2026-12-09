@@ -83,7 +83,16 @@ async function lofyBalance(p: any): Promise<{ balance_cents: number; currency: s
   return { balance_cents: Math.round(reais * 100), currency: "BRL", raw: body };
 }
 
-async function misticBalance(p: any): Promise<{ balance_cents: number; currency: string; raw?: any }> {
+async function misticBalance(p: any): Promise<{
+  balance_cents: number;
+  available_balance_cents: number;
+  total_balance_cents: number;
+  retained_balance_cents: number;
+  blocked_balance_cents: number;
+  reserved_withdraw_cents: number;
+  currency: string;
+  raw?: any;
+}> {
   if (!p.api_key_encrypted || !p.secret_key_encrypted) {
     throw new Error("MisticPay precisa de Client ID (pk_...) e Client Secret (sk_...)");
   }
@@ -102,8 +111,27 @@ async function misticBalance(p: any): Promise<{ balance_cents: number; currency:
   if (!res.ok) {
     throw new Error(body?.message || `MisticPay saldo ${res.status}: ${text.slice(0, 200)}`);
   }
-  const reais = Number(body?.data?.availableBalance ?? body?.data?.balance ?? body?.balance ?? 0);
-  return { balance_cents: Math.round(reais * 100), currency: "BRL", raw: body?.data || body };
+  const availableReais = Number(body?.data?.availableBalance ?? body?.data?.balance ?? body?.balance ?? 0);
+  const totalReais = Number(body?.data?.balance ?? availableReais);
+  const blockedReais = Number(body?.data?.blockedBalance ?? 0);
+  const reservedWithdrawReais = Number(body?.data?.reservedWithdraw ?? 0);
+
+  const balanceCents = Math.round(availableReais * 100);
+  const totalBalanceCents = Math.round(totalReais * 100);
+  const blockedBalanceCents = Math.round(blockedReais * 100);
+  const reservedWithdrawCents = Math.round(reservedWithdrawReais * 100);
+  const retainedBalanceCents = Math.max(0, totalBalanceCents - balanceCents);
+
+  return {
+    balance_cents: balanceCents,
+    available_balance_cents: balanceCents,
+    total_balance_cents: totalBalanceCents,
+    retained_balance_cents: retainedBalanceCents,
+    blocked_balance_cents: blockedBalanceCents,
+    reserved_withdraw_cents: reservedWithdrawCents,
+    currency: "BRL",
+    raw: body?.data || body,
+  };
 }
 
 Deno.serve(async (req) => {

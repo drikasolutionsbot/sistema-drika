@@ -394,9 +394,43 @@ export default function AdminWalletPage() {
   // Copied PIX Key indicator
   const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null);
 
-  // MisticPay Real Live Balance (API)
+  // MisticPay Real Live Balance (API: Disponível + Retido + Total)
   const [misticBalanceCents, setMisticBalanceCents] = useState<number | null>(null);
+  const [misticTotalBalanceCents, setMisticTotalBalanceCents] = useState<number | null>(null);
+  const [misticRetainedBalanceCents, setMisticRetainedBalanceCents] = useState<number | null>(null);
+  const [misticBlockedBalanceCents, setMisticBlockedBalanceCents] = useState<number>(0);
+  const [misticReservedWithdrawCents, setMisticReservedWithdrawCents] = useState<number>(0);
   const [loadingMisticBalance, setLoadingMisticBalance] = useState(false);
+
+  const applyMisticBalancePayload = useCallback((balData: any) => {
+    if (!balData || typeof balData.balance_cents !== "number") return false;
+    const avail = balData.balance_cents;
+    const total =
+      typeof balData.total_balance_cents === "number"
+        ? balData.total_balance_cents
+        : typeof balData.raw?.balance === "number"
+        ? Math.round(Number(balData.raw.balance) * 100)
+        : avail;
+    const retained =
+      typeof balData.retained_balance_cents === "number"
+        ? balData.retained_balance_cents
+        : Math.max(0, total - avail);
+    const blocked =
+      typeof balData.blocked_balance_cents === "number"
+        ? balData.blocked_balance_cents
+        : Math.round(Number(balData.raw?.blockedBalance || 0) * 100);
+    const reserved =
+      typeof balData.reserved_withdraw_cents === "number"
+        ? balData.reserved_withdraw_cents
+        : Math.round(Number(balData.raw?.reservedWithdraw || 0) * 100);
+
+    setMisticBalanceCents(avail);
+    setMisticTotalBalanceCents(total);
+    setMisticRetainedBalanceCents(retained);
+    setMisticBlockedBalanceCents(blocked);
+    setMisticReservedWithdrawCents(reserved);
+    return true;
+  }, []);
 
   // Saque da Dona / Plataforma (MisticPay - Taxa Zero)
   const [ownerWithdrawals, setOwnerWithdrawals] = useState<OwnerWithdrawalItem[]>([]);
@@ -638,11 +672,18 @@ export default function AdminWalletPage() {
       const balRes = await supabase.functions.invoke("wallet-gateway-balance", {
         body: { tenant_id: "central", provider_key: "misticpay" },
       });
-      if (typeof balRes.data?.balance_cents === "number") {
-        setMisticBalanceCents(balRes.data.balance_cents);
+      if (applyMisticBalancePayload(balRes.data)) {
+        const ret =
+          typeof balRes.data?.retained_balance_cents === "number"
+            ? balRes.data.retained_balance_cents
+            : typeof balRes.data?.raw?.balance === "number"
+            ? Math.max(0, Math.round(Number(balRes.data.raw.balance) * 100) - balRes.data.balance_cents)
+            : 0;
         toast({
           title: "Saldo MisticPay atualizado!",
-          description: `Saldo disponível na conta: ${formatBRL(balRes.data.balance_cents)}`,
+          description: ret > 0
+            ? `Disponível: ${formatBRL(balRes.data.balance_cents)} • Retido: ${formatBRL(ret)}`
+            : `Saldo disponível na conta: ${formatBRL(balRes.data.balance_cents)}`,
         });
       } else if (balRes.data?.error) {
         throw new Error(balRes.data.error);
@@ -683,9 +724,7 @@ export default function AdminWalletPage() {
           body: { tenant_id: "central", provider_key: "misticpay" },
         })
         .then((balRes) => {
-          if (typeof balRes.data?.balance_cents === "number") {
-            setMisticBalanceCents(balRes.data.balance_cents);
-          }
+          applyMisticBalancePayload(balRes.data);
         })
         .catch((balErr) => {
           console.warn("Could not load MisticPay live balance:", balErr);
@@ -1169,11 +1208,20 @@ export default function AdminWalletPage() {
     return (metrics?.total_balance_cents || 0) + (metrics?.total_locked_cents || 0);
   }, [metrics]);
 
-  // Máximo seguro sem encostar no saldo comprometido dos clientes (quando API MisticPay está carregada)
+  // Excedente real na MisticPay considerando Disponível + Retido menos o comprometido dos clientes
+  const realCashSurplusCents = useMemo(() => {
+    const misticTotal = misticTotalBalanceCents ?? misticBalanceCents;
+    if (typeof misticTotal !== "number") return null;
+    return misticTotal - clientsCommittedCents;
+  }, [misticTotalBalanceCents, misticBalanceCents, clientsCommittedCents]);
+
+  // Máximo seguro sem encostar no saldo comprometido dos clientes (respeitando disponível na API)
   const safeOwnerMaxCents = useMemo(() => {
     if (typeof misticBalanceCents !== "number") return platformProfitCents;
-    return Math.max(0, Math.min(platformProfitCents, misticBalanceCents - clientsCommittedCents));
-  }, [platformProfitCents, misticBalanceCents, clientsCommittedCents]);
+    const misticTotal = misticTotalBalanceCents ?? misticBalanceCents;
+    const realExcedent = Math.max(0, misticTotal - clientsCommittedCents);
+    return Math.max(0, Math.min(platformProfitCents, misticBalanceCents, realExcedent));
+  }, [platformProfitCents, misticBalanceCents, misticTotalBalanceCents, clientsCommittedCents]);
 
   const physicalOwnerMaxCents = useMemo(() => {
     if (typeof misticBalanceCents !== "number") return platformProfitCents;
@@ -1648,10 +1696,15 @@ export default function AdminWalletPage() {
             <div className="flex flex-col text-left">
               <span className="text-[9px] text-purple-300/80 font-bold uppercase tracking-wider flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Saldo MisticPay (API)
+                MisticPay (API)
               </span>
-              <span className="text-xs font-mono font-black text-white">
+              <span className="text-xs font-mono font-black text-white flex items-center gap-1.5">
                 {misticBalanceCents !== null ? formatBRL(misticBalanceCents) : "R$ 0,00"}
+                {typeof misticRetainedBalanceCents === "number" && misticRetainedBalanceCents > 0 && (
+                  <span className="text-[10px] font-bold text-amber-300">
+                    +{formatBRL(misticRetainedBalanceCents)} retido
+                  </span>
+                )}
               </span>
             </div>
           </div>
@@ -1759,7 +1812,7 @@ export default function AdminWalletPage() {
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-purple-400 flex items-center gap-1.5">
                 <img src={misticPayIcon} alt="MisticPay" className="h-3.5 w-3.5 object-contain" />
-                Saldo Real MisticPay
+                Saldo Disponível MisticPay
               </p>
               <p className="mt-2 text-3xl font-black text-purple-300 font-mono tracking-tight">
                 {showBalance
@@ -1768,7 +1821,24 @@ export default function AdminWalletPage() {
                     : "Carregando..."
                   : "R$ ••••"}
               </p>
-              <p className="mt-1.5 text-[10px] text-slate-400">Saldo real disponível na API para saques PIX</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
+                <span className="text-amber-300 font-semibold">
+                  Retido: <strong>{showBalance ? (misticRetainedBalanceCents !== null ? formatBRL(misticRetainedBalanceCents) : "R$ 0,00") : "••••"}</strong>
+                </span>
+                <span className="text-slate-300">
+                  Total MisticPay: <strong className="text-white">{showBalance ? (misticTotalBalanceCents !== null ? formatBRL(misticTotalBalanceCents) : "••••") : "••••"}</strong>
+                </span>
+                {misticBlockedBalanceCents > 0 && (
+                  <span className="text-rose-400 font-semibold">
+                    MED/Bloq: {showBalance ? formatBRL(misticBlockedBalanceCents) : "••••"}
+                  </span>
+                )}
+                {misticReservedWithdrawCents > 0 && (
+                  <span className="text-sky-300 font-semibold">
+                    Em fila: {showBalance ? formatBRL(misticReservedWithdrawCents) : "••••"}
+                  </span>
+                )}
+              </div>
             </div>
             <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/30">
               <Zap className="h-5 w-5 text-purple-400" />
@@ -1784,7 +1854,7 @@ export default function AdminWalletPage() {
               onClick={handleRefreshMisticBalance}
               disabled={loadingMisticBalance}
               className="text-[11px] text-purple-300 hover:text-white flex items-center gap-1 font-semibold transition-colors disabled:opacity-50"
-              title="Consultar saldo ao vivo na MisticPay"
+              title="Consultar saldo disponível e retido ao vivo na MisticPay"
             >
               <RefreshCw className={`h-3 w-3 ${loadingMisticBalance ? "animate-spin text-purple-400" : ""}`} />
               Atualizar
@@ -2175,9 +2245,23 @@ export default function AdminWalletPage() {
                 </p>
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
-                <p className="font-bold text-slate-200">Lucro Disponível Agora (Pode Sacar):</p>
+                <p className="font-bold text-slate-200">Lucro Disponível Agora (Teórico Split):</p>
                 <p className="font-black text-emerald-400 text-sm">{showBalance ? formatBRL(platformProfitCents) : "••••"}</p>
               </div>
+              {realCashSurplusCents !== null && (
+                <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                  <p className="text-slate-300">
+                    Sobras reais MisticPay (Total{" "}
+                    {showBalance ? formatBRL(misticTotalBalanceCents ?? misticBalanceCents ?? 0) : "••••"} − Clientes):
+                  </p>
+                  <p className={cn("font-black text-sm font-mono", realCashSurplusCents >= 0 ? "text-purple-300" : "text-rose-400")}>
+                    {showBalance ? formatBRL(realCashSurplusCents) : "••••"}
+                  </p>
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500 pt-1 leading-relaxed">
+                Obs.: A diferença entre o lucro teórico e a sobra real na MisticPay ocorre pelas taxas cobradas pela própria MisticPay na entrada do PIX (Cash-In) e saldos retidos em recebíveis.
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -4870,9 +4954,21 @@ Data: ${selectedAuditSale.created_at}`;
                 </span>
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
-                <span className="text-slate-400">Saldo Real API MisticPay:</span>
+                <span className="text-slate-400">Saldo Disponível MisticPay:</span>
                 <span className="font-mono font-bold text-purple-300">
                   {typeof misticBalanceCents === "number" ? formatBRL(misticBalanceCents) : "Consultando..."}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <span className="text-slate-400">Saldo Retido MisticPay (Recebíveis):</span>
+                <span className="font-mono font-bold text-amber-300">
+                  {typeof misticRetainedBalanceCents === "number" ? formatBRL(misticRetainedBalanceCents) : "Consultando..."}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                <span className="text-slate-400">Total Físico MisticPay (Disp. + Retido):</span>
+                <span className="font-mono font-bold text-white">
+                  {typeof misticTotalBalanceCents === "number" ? formatBRL(misticTotalBalanceCents) : "Consultando..."}
                 </span>
               </div>
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
@@ -4881,6 +4977,14 @@ Data: ${selectedAuditSale.created_at}`;
                   {formatBRL(clientsCommittedCents)}
                 </span>
               </div>
+              {realCashSurplusCents !== null && (
+                <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
+                  <span className="text-slate-300 font-medium">Excedente Real Livre (Total − Clientes):</span>
+                  <span className={cn("font-mono font-black", realCashSurplusCents >= 0 ? "text-emerald-400" : "text-rose-400")}>
+                    {formatBRL(realCashSurplusCents)}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
                 <span className="text-slate-400">Taxa de Saque (Dona):</span>
                 <span className="font-bold text-emerald-400">R$ 0,00 (Isenta)</span>
