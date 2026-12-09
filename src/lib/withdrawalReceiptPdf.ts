@@ -94,20 +94,26 @@ export function formatPixKeyDisplay(key: string | null, type: string | null): st
   const rawDigits = clean.replace(/\D/g, "");
   const normalizedType = (type || "").toLowerCase();
 
-  // CPF (11 dígitos)
-  if ((normalizedType === "cpf" || rawDigits.length === 11) && rawDigits.length === 11 && !clean.includes("@")) {
-    return `${rawDigits.slice(0, 3)}.${rawDigits.slice(3, 6)}.${rawDigits.slice(6, 9)}-${rawDigits.slice(9, 11)}`;
-  }
-  // CNPJ (14 dígitos)
-  if ((normalizedType === "cnpj" || rawDigits.length === 14) && rawDigits.length === 14) {
-    return `${rawDigits.slice(0, 2)}.${rawDigits.slice(2, 5)}.${rawDigits.slice(5, 8)}/${rawDigits.slice(8, 12)}-${rawDigits.slice(12, 14)}`;
-  }
-  // Telefone (10 ou 11 dígitos)
-  if ((normalizedType === "phone" || normalizedType === "telefone") && (rawDigits.length === 10 || rawDigits.length === 11)) {
+  // Telefone (10 ou 11 dígitos) — validar antes de CPF pois celular tem 11 dígitos
+  if ((normalizedType === "phone" || normalizedType === "telefone" || normalizedType === "celular") && (rawDigits.length === 10 || rawDigits.length === 11)) {
     if (rawDigits.length === 11) {
       return `(${rawDigits.slice(0, 2)}) ${rawDigits.slice(2, 7)}-${rawDigits.slice(7, 11)}`;
     }
     return `(${rawDigits.slice(0, 2)}) ${rawDigits.slice(2, 6)}-${rawDigits.slice(6, 10)}`;
+  }
+
+  // Não mascarar chaves aleatórias/e-mail
+  if (normalizedType === "aleatoria" || normalizedType === "evp" || normalizedType === "random" || normalizedType === "email" || clean.includes("@")) {
+    return clean;
+  }
+
+  // CPF (11 dígitos)
+  if ((normalizedType === "cpf" || !normalizedType) && rawDigits.length === 11) {
+    return `${rawDigits.slice(0, 3)}.${rawDigits.slice(3, 6)}.${rawDigits.slice(6, 9)}-${rawDigits.slice(9, 11)}`;
+  }
+  // CNPJ (14 dígitos)
+  if ((normalizedType === "cnpj" || !normalizedType) && rawDigits.length === 14) {
+    return `${rawDigits.slice(0, 2)}.${rawDigits.slice(2, 5)}.${rawDigits.slice(5, 8)}/${rawDigits.slice(8, 12)}-${rawDigits.slice(12, 14)}`;
   }
 
   return clean;

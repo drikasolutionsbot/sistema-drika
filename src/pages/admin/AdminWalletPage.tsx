@@ -45,7 +45,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { generateWithdrawalReceiptPDF, resolveWithdrawalRecipientDisplay } from "@/lib/withdrawalReceiptPdf";
+import { generateWithdrawalReceiptPDF, resolveWithdrawalRecipientDisplay, formatPixKeyDisplay } from "@/lib/withdrawalReceiptPdf";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -486,6 +486,7 @@ export default function AdminWalletPage() {
   const [recipientSyncNote, setRecipientSyncNote] = useState<string | null>(null);
   const [auditingMisticPay, setAuditingMisticPay] = useState(false);
   const [refundingAuditTxId, setRefundingAuditTxId] = useState<string | null>(null);
+  const [stuckPendingRefund, setStuckPendingRefund] = useState<{ txId: string; state: string; error: string } | null>(null);
   const [misticAuditResult, setMisticAuditResult] = useState<{
     summary: {
       total_checked: number;
@@ -559,26 +560,41 @@ export default function AdminWalletPage() {
     }
   };
 
-  const handleRefundFailedWithdrawal = async (txId: string, gatewayState?: string | null) => {
+  const handleRefundFailedWithdrawal = async (txId: string, gatewayState?: string | null, force = false) => {
     setRefundingAuditTxId(txId);
     try {
       const res = await supabase.functions.invoke("manage-wallet", {
         body: {
           action: "admin_refund_failed_withdrawal",
           tx_id: txId,
-          rejection_reason: `Estorno automático após auditoria: transferência PIX falhou na MisticPay (${gatewayState || "FALHA"}). O saldo foi devolvido à carteira.`,
+          force,
+          rejection_reason: force
+            ? `Estorno manual após verificação na MisticPay (status ${gatewayState || "PENDENTE"} travado). O saldo foi devolvido à carteira.`
+            : `Estorno automático após auditoria: transferência PIX falhou na MisticPay (${gatewayState || "FALHA"}). O saldo foi devolvido à carteira.`,
         },
       });
       if (res.error) {
         let msg = res.error.message;
+        let errState = gatewayState || "";
         try {
           const errBody = await res.error.context?.json();
           if (errBody?.error) msg = errBody.error;
+          if (errBody?.gateway_state) errState = String(errBody.gateway_state);
         } catch { /* fallback */ }
+        if (!force && errState && !/CONCLUÍDO|COMPLETO|COMPLETED|PAID|APROVAD/i.test(errState)) {
+          setStuckPendingRefund({ txId, state: errState, error: msg });
+        }
         throw new Error(msg);
       }
-      if (res.data?.error) throw new Error(res.data.error);
+      if (res.data?.error) {
+        const errState = String(res.data?.gateway_state || gatewayState || "");
+        if (!force && errState && !/CONCLUÍDO|COMPLETO|COMPLETED|PAID|APROVAD/i.test(errState)) {
+          setStuckPendingRefund({ txId, state: errState, error: res.data.error });
+        }
+        throw new Error(res.data.error);
+      }
 
+      setStuckPendingRefund(null);
       toast({
         title: "Saldo estornado para a loja!",
         description: `${formatBRL(res.data?.refunded_cents || 0)} devolvido para a carteira do cliente e saque marcado como rejeitado.`,
@@ -601,6 +617,9 @@ export default function AdminWalletPage() {
         };
       });
 
+      if (selectedTx?.id === txId) {
+        setApproveModalOpen(false);
+      }
       await loadData(true);
     } catch (err: any) {
       toast({
@@ -1453,28 +1472,15 @@ export default function AdminWalletPage() {
     }
   };
 
-  const formatPixDisplay = (key: string | null | undefined, type: string | null | undefined) => {
-    if (!key) return "Não informada";
-    const clean = key.trim();
-    const raw = clean.replace(/\D/g, "");
-    const t = (type || "").toLowerCase();
-    if ((t === "cpf" || raw.length === 11) && raw.length === 11 && !clean.includes("@")) {
-      return `${raw.slice(0, 3)}.${raw.slice(3, 6)}.${raw.slice(6, 9)}-${raw.slice(9, 11)}`;
-    }
-    if ((t === "cnpj" || raw.length === 14) && raw.length === 14) {
-      return `${raw.slice(0, 2)}.${raw.slice(2, 5)}.${raw.slice(5, 8)}/${raw.slice(8, 12)}-${raw.slice(12, 14)}`;
-    }
-    if ((t === "phone" || t === "telefone") && (raw.length === 10 || raw.length === 11)) {
-      return raw.length === 11 ? `(${raw.slice(0, 2)}) ${raw.slice(2, 7)}-${raw.slice(7, 11)}` : `(${raw.slice(0, 2)}) ${raw.slice(2, 6)}-${raw.slice(6, 10)}`;
-    }
-    return clean;
-  };
+  const formatPixDisplay = (key: string | null | undefined, type: string | null | undefined) =>
+    formatPixKeyDisplay(key ?? null, type ?? null);
 
   const handleOpenWithdrawalDetails = (w: WithdrawalItem, initialTab: "info" | "receipt" = "info") => {
     setSelectedTx(w);
     setSelectedReceipt(w);
     setWithdrawalModalTab(initialTab);
     setRecipientSyncNote(null);
+    setStuckPendingRefund(null);
     setGatewayErrorAlert(w.last_error || null);
     setAdminNotes(w.admin_notes || "");
     setApproveModalOpen(true);
@@ -4132,6 +4138,35 @@ export default function AdminWalletPage() {
                               <XCircle className="h-3.5 w-3.5" />
                               Estornar Saldo (Valida na MisticPay)
                             </Button>
+
+                            {stuckPendingRefund?.txId === selectedTx.id && (
+                              <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-3 space-y-2.5 text-xs">
+                                <div className="flex items-start gap-2 text-amber-200">
+                                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                                  <div className="space-y-1">
+                                    <p className="font-bold text-amber-300">
+                                      MisticPay travada em &ldquo;{stuckPendingRefund.state}&rdquo;
+                                    </p>
+                                    <p className="text-[11px] leading-relaxed text-amber-100/90">
+                                      Confira no painel da MisticPay que este PIX não foi liquidado e o valor retornou ao seu saldo. Se confirmado, clique abaixo para forçar o estorno para a carteira do cliente (bloqueado se o PIX tiver sido pago).
+                                    </p>
+                                  </div>
+                                </div>
+                                <Button
+                                  type="button"
+                                  disabled={refundingAuditTxId === selectedTx.id}
+                                  onClick={() => handleRefundFailedWithdrawal(selectedTx.id, stuckPendingRefund.state, true)}
+                                  className="w-full h-8 text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5"
+                                >
+                                  {refundingAuditTxId === selectedTx.id ? (
+                                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                  )}
+                                  Forçar Estorno Manual (Já conferi na MisticPay)
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         ) : selectedTx.status === "completed" ? (
                           <div className="space-y-2">
