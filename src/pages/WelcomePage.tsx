@@ -678,9 +678,12 @@ const WelcomePage = () => {
                   ))}
                 </select>
               </div>
-              <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20">
+              <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20 space-y-1.5">
                 <p className="text-sm text-amber-300">
-                  ⚠️ O bot precisa ter um cargo superior ao cargo selecionado para poder atribuí-lo automaticamente.
+                  ⚠️ O cargo do bot (<strong>DRIKA HUB</strong>) precisa estar <strong>acima</strong> do cargo selecionado na lista de cargos do Discord para poder atribuí-lo automaticamente.
+                </p>
+                <p className="text-xs text-amber-200/80">
+                  Dica: deixe as <strong>Mensagens de Sistema (Entrada)</strong> ativadas em um canal visível ao bot nas configurações do Discord para garantir a detecção instantânea de novos membros.
                 </p>
               </div>
             </CardContent>

@@ -737,6 +737,8 @@ function attachGuildEventHandlers(botClient) {
       } catch (err) {
         console.error("Erro no fallback UserJoin:", err?.message || err);
       }
+    } else if (!botClient.hasGuildMembersIntent && message.guild && !message.author?.bot && message.member && memberJoinHandler.ensureAutoRole) {
+      void memberJoinHandler.ensureAutoRole(botClient, message.member).catch(() => {});
     }
 
     try {

@@ -6,6 +6,44 @@ const { applyDrikaCover } = require("../drikaTemplate");
 // ── Cache for welcome configs (TTL 30s) ──
 const welcomeCache = new Map();
 const CACHE_TTL = 30_000;
+const autoRoleAttemptCache = new Map();
+const autoRoleErrorLogCache = new Map();
+
+async function assignAutoRoleIfNeeded(member, tenant, { throttled = false } = {}) {
+  if (!member?.guild?.id || !member?.user?.id || !tenant?.id) return;
+  const dedupKey = `${member.guild.id}:${member.user.id}`;
+  const now = Date.now();
+  if (throttled) {
+    const lastAttempt = autoRoleAttemptCache.get(dedupKey);
+    if (lastAttempt && now - lastAttempt < 10 * 60_000) return;
+    autoRoleAttemptCache.set(dedupKey, now);
+    if (autoRoleAttemptCache.size > 3000) {
+      for (const [k, ts] of autoRoleAttemptCache) {
+        if (now - ts > 15 * 60_000) autoRoleAttemptCache.delete(k);
+      }
+    }
+  }
+
+  const welcomeConfig = await getWelcomeConfig(tenant.id);
+  if (!welcomeConfig?.auto_role_enabled || !welcomeConfig?.auto_role_id) return;
+  if (member.roles?.cache?.has(welcomeConfig.auto_role_id)) return;
+
+  try {
+    await member.roles.add(welcomeConfig.auto_role_id);
+  } catch (e) {
+    console.error(`[welcome] Auto role error (guild=${member.guild.id}, user=${member.user.id}, role=${welcomeConfig.auto_role_id}):`, e.message);
+    const errKey = `${member.guild.id}:${welcomeConfig.auto_role_id}`;
+    const lastErrAt = autoRoleErrorLogCache.get(errKey);
+    if (!lastErrAt || now - lastErrAt > 10 * 60_000) {
+      autoRoleErrorLogCache.set(errKey, now);
+      try {
+        await supabase.from("debug_logs").insert({
+          message: `[welcome auto_role error] guild=${member.guild.id} role=${welcomeConfig.auto_role_id}: ${e.message}`,
+        });
+      } catch (_) {}
+    }
+  }
+}
 
 async function getWelcomeConfig(tenantId) {
   const cached = welcomeCache.get(tenantId);
@@ -187,13 +225,7 @@ module.exports = async function handleMemberJoin(client, member) {
   const welcomeConfig = await getWelcomeConfig(tenant.id) || {};
 
   // 1. Auto Role
-  if (welcomeConfig.auto_role_enabled && welcomeConfig.auto_role_id) {
-    try {
-      await member.roles.add(welcomeConfig.auto_role_id);
-    } catch (e) {
-      console.error(`[welcome] Auto role error (guild=${member.guild.id}, user=${member.user.id}, role=${welcomeConfig.auto_role_id}):`, e.message);
-    }
-  }
+  await assignAutoRoleIfNeeded(member, tenant, { throttled: false });
 
   // ── Log de Entrada (channel_configs: member_join) ──
   try {
@@ -380,4 +412,11 @@ module.exports.handleMemberLeave = async function handleMemberLeave(client, memb
   } catch (e) {
     console.error(`[goodbye] Message error:`, e.message);
   }
+};
+
+module.exports.ensureAutoRole = async function ensureAutoRole(client, member, tenant = null) {
+  if (!member?.guild?.id || !member?.user?.id || member.user.bot) return;
+  const resolvedTenant = tenant || await client.resolveTenant(member.guild.id).catch(() => null);
+  if (!resolvedTenant) return;
+  await assignAutoRoleIfNeeded(member, resolvedTenant, { throttled: true });
 };

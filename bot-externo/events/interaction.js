@@ -1,6 +1,7 @@
 const checkoutHandler = require("../handlers/checkout");
 const ticketsHandler = require("../handlers/tickets");
 const moderationHandler = require("../handlers/moderation");
+const memberJoinHandler = require("./memberJoin");
 
 module.exports = async function handleInteraction(client, interaction) {
   const startedAt = Date.now();
@@ -38,6 +39,11 @@ module.exports = async function handleInteraction(client, interaction) {
       await interaction.reply({ content: "❌ Este servidor não está configurado no painel.", ephemeral: true }).catch(() => {});
     }
     return;
+  }
+
+  // Fallback de Auto Role quando GuildMembers intent está desativada
+  if (!client.hasGuildMembersIntent && tenant && interaction.member && memberJoinHandler.ensureAutoRole) {
+    void memberJoinHandler.ensureAutoRole(client, interaction.member, tenant).catch(() => {});
   }
 
   // ── Slash Commands ──
