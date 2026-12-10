@@ -988,16 +988,41 @@ async function goToPayment(interaction, tenant, orderId) {
       pixRow = new ActionRowBuilder().addComponents(copyBtn, cancelBtn);
     }
 
-    const pixPayload = buildPixPaymentPayload({
-      title: "Pagamento via PIX criado",
-      brcode,
-      qrImageUrl: qrImageUrl || null,
-      footer: pixFooterText,
-      components: [pixRow],
-    });
-    if (qrAttachment) pixPayload.files = [qrAttachment];
+    const makePixPayload = (imgUrl, attachment = null) => {
+      const payload = buildPixPaymentPayload({
+        title: "Pagamento via PIX criado",
+        brcode,
+        qrImageUrl: imgUrl || null,
+        footer: pixFooterText,
+        components: [pixRow],
+      });
+      if (attachment) payload.files = [attachment];
+      return payload;
+    };
 
-    const sentPixMsg = await updateLoadingOrSend(pixPayload);
+    let sentPixMsg;
+    try {
+      sentPixMsg = await updateLoadingOrSend(makePixPayload(qrImageUrl, qrAttachment));
+    } catch (uploadErr) {
+      const errText = String(uploadErr?.message || uploadErr || "");
+      const isUploadBlocked =
+        uploadErr?.code === 400001 ||
+        uploadErr?.code === 50013 ||
+        uploadErr?.code === 50001 ||
+        /400001|file uploads|attach|Missing Access|Missing Permissions|403/i.test(errText);
+
+      if (!isUploadBlocked || !qrAttachment) {
+        throw uploadErr;
+      }
+
+      console.warn(`[goToPayment] Upload de anexo bloqueado na guild ${channel?.guildId || "?"} (${errText}). Usando fallback sem anexo.`);
+      const externalQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=12&data=${encodeURIComponent(brcode)}`;
+      try {
+        sentPixMsg = await updateLoadingOrSend(makePixPayload(externalQrUrl, null));
+      } catch (_qrUrlErr) {
+        sentPixMsg = await updateLoadingOrSend(makePixPayload(null, null));
+      }
+    }
     if (sentPixMsg?.id) {
       await updateOrderStatus(order.id, "pending_payment", { pix_message_id: sentPixMsg.id }).catch(() => {});
     }
@@ -1009,7 +1034,8 @@ async function goToPayment(interaction, tenant, orderId) {
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : String(err);
     console.error(`[goToPayment] Failed for order ${order.id} (tenant ${tenant.id}):`, err);
-    const isAuthError = /401|403|unauthorized|invalid_token|credentials/i.test(rawMsg);
+    const isDiscordError = /Discord REST|400001|file uploads/i.test(rawMsg);
+    const isAuthError = !isDiscordError && /401|403|unauthorized|invalid_token|credentials/i.test(rawMsg);
     const hint = isAuthError
       ? "\n\n🔑 As credenciais da gateway de pagamento parecem inválidas ou expiradas. O administrador da loja deve verificar **Configurações > Gateways** ou ativar a **Carteira Global (Split)** no painel."
       : "";
