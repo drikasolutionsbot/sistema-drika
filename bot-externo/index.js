@@ -18,6 +18,7 @@ const {
 // Cache de tenants por guild_id (TTL: 60s) com pré-aquecimento global para resposta instantânea (<1ms)
 const tenantCache = new Map();
 const CACHE_TTL = 60_000;
+const NULL_CACHE_TTL = 5_000; // Evita segurar servidor recém-vinculado como null por 60s
 const TENANT_PRELOAD_TTL = 5 * 60 * 1000;
 let lastTenantPreloadAt = 0;
 
@@ -47,7 +48,9 @@ async function resolveTenant(guildId) {
   if (!cleanId) return null;
 
   const cached = tenantCache.get(cleanId);
-  const ttl = cached?.preload ? TENANT_PRELOAD_TTL : CACHE_TTL;
+  const ttl = cached?.data == null
+    ? NULL_CACHE_TTL
+    : (cached?.preload ? TENANT_PRELOAD_TTL : CACHE_TTL);
   if (cached && Date.now() - cached.ts < ttl) return cached.data;
 
   const tenant = await getTenantByGuild(cleanId);

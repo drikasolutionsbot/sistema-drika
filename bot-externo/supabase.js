@@ -30,7 +30,7 @@ const cache = new Map();
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutos (reduz requisições ao Supabase)
 const MAX_CACHE_ENTRIES = 2000;
 
-async function withCache(key, fetcher) {
+async function withCache(key, fetcher, { cacheNull = true } = {}) {
   const now = Date.now();
   if (cache.has(key)) {
     const cached = cache.get(key);
@@ -40,6 +40,10 @@ async function withCache(key, fetcher) {
     cache.delete(key);
   }
   const data = await fetcher();
+  if (!cacheNull && (data === null || data === undefined)) {
+    cache.delete(key);
+    return data;
+  }
   if (cache.size >= MAX_CACHE_ENTRIES) {
     for (const [k, v] of cache) {
       if (now - v.timestamp >= CACHE_TTL) cache.delete(k);
@@ -72,7 +76,7 @@ async function getTenantByGuild(guildId) {
       return null;
     }
     return data;
-  });
+  }, { cacheNull: false });
 }
 
 // ── Products ──
